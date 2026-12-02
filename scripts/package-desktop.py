@@ -38,7 +38,7 @@ def package(output: Path) -> Path:
                     shutil.copytree(item, bin_dir / item.name, symlinks=True)
                 else:
                     shutil.copy2(item, bin_dir / item.name)
-    else:
+    elif system == "Linux":
         shutil.copytree(release / "zebkit", bin_dir / "zebkit", symlinks=True)
     if system != "Darwin":
         shutil.copy2(ROOT / "LICENSE", app / "WIKIT-LICENSE")
@@ -65,7 +65,19 @@ def package(output: Path) -> Path:
                 "CFBundleVersion": str(config["build"]),
                 "LSMinimumSystemVersion": config["macos_minimum"], "NSHighResolutionCapable": True,
             }, output_file)
-        run("codesign", "--force", "--sign", "-", bin_dir / executable)
+        engine = release / "zebkit"
+        frameworks = app / "Contents/Frameworks"
+        frameworks.mkdir()
+        framework = frameworks / "Zebkit.framework"
+        run("ditto", engine / framework.name, framework)
+        for item in engine.iterdir():
+            if item.is_file():
+                shutil.copy2(item, resources / item.name)
+        run("install_name_tool", "-rpath", "@executable_path/zebkit",
+            "@executable_path/../Frameworks", bin_dir / executable)
+        for helper in sorted(framework.rglob("*.app"), key=lambda path: -len(path.parts)):
+            run("codesign", "--force", "--sign", "-", helper)
+        run("codesign", "--force", "--sign", "-", framework)
         run("codesign", "--force", "--sign", "-", app)
         run("codesign", "--verify", "--deep", "--strict", app)
     elif system == "Linux":

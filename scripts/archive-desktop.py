@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def verify(bundle, system):
     if system == "Darwin":
         binary = bundle / "Contents/MacOS/wikit-desktop"
-        runtime = binary.parent / "zebkit/Zebkit.framework"
+        runtime = bundle / "Contents/Frameworks/Zebkit.framework"
         assert runtime.is_dir() and (runtime / "Zebkit").is_file()
         subprocess.run(["codesign", "--verify", "--deep", "--strict", bundle], check=True)
     elif system == "Windows":
