@@ -20,7 +20,14 @@ def package(output: Path) -> Path:
     system = platform.system()
     if system not in ("Darwin", "Linux", "Windows"):
         raise SystemExit(f"Unsupported desktop platform: {system}")
-    run("cargo", "build", "--release", "--locked", "-p", "wikit-desktop")
+    build = ["cargo"]
+    if system == "Windows":
+        # Keep the engine and dictionary code optimized. The generated GPUI
+        # component code otherwise spends most of a hosted build in LLVM.
+        for crate in ("gpui-kit", "wikit-desktop"):
+            build.extend(["--config", f"profile.release.package.{crate}.opt-level=1",
+                          "--config", f"profile.release.package.{crate}.codegen-units=64"])
+    run(*build, "build", "--release", "--locked", "-p", "wikit-desktop")
     metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=ROOT))
     release = Path(metadata["target_directory"]) / "release"
     app = output / ("Wikit.app" if system == "Darwin" else "Wikit")

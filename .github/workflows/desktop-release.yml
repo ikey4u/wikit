@@ -31,6 +31,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libvulkan1
+      - name: Compile Windows native GUI and Chromium dependencies
+        if: runner.os == 'Windows'
+        run: cargo build --release --locked -p gpui-fast-windows -p zebkit
+      - name: Compile Windows GPUI component library
+        if: runner.os == 'Windows'
+        run: cargo --config profile.release.package.gpui-kit.opt-level=1 --config profile.release.package.gpui-kit.codegen-units=64 build --release --locked -p gpui-kit
       - name: Build and verify extracted desktop bundle
         run: python scripts/archive-desktop.py --tag desktop-v0.6.0-alpha.2 --out dist
       - uses: actions/upload-artifact@v4
