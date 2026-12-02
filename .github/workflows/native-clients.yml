@@ -46,6 +46,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - run: rustup default 1.99.1
       - run: scripts/setup-android.sh
       - run: cargo build --locked -p wikit-server
