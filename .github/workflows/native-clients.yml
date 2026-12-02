@@ -18,6 +18,8 @@ jobs:
           version: 2026.10.4
           cache: true
       - uses: Swatinem/rust-cache@v2
+      - name: Install Linux desktop build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libvulkan1 mesa-vulkan-drivers
       - name: Validate alpha versions
         run: mise run release:check
       - name: Check workspace formatting

@@ -14,11 +14,11 @@ run = "cargo check --workspace --locked"
 
 [tasks.test]
 description = "Run workspace tests and native UI interactions"
-run = ["cargo test --workspace --locked", "nsh test client/desktop"]
+run = "cargo test --workspace --locked"
 
 [tasks."check:native"]
 description = "Check the macOS, iOS and Android native entries"
-run = ["nsh check client/desktop", "nsh check client/ios", "nsh check client/android"]
+run = ["cargo check --locked -p wikit-desktop", "nsh check client/ios", "nsh check client/android"]
 
 [tasks.fmt]
 description = "Format the Rust workspace"

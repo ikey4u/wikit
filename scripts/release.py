@@ -20,7 +20,7 @@ def check(tag=None):
         raise ValueError("Expected a SemVer alpha version: 0.6.0-alpha.N")
     if tag is not None and tag != f"v{current}":
         raise ValueError(f"Release tag must be v{current}, got {tag}")
-    for platform in ("desktop", "ios", "android"):
+    for platform in ("ios", "android"):
         config = json.loads((ROOT / "client" / platform / "nsh.json").read_text())
         if config["version"] != current:
             raise ValueError(f"{platform} version differs from workspace version")
