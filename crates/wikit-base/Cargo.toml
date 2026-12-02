@@ -17,6 +17,12 @@ preview = ["dep:axum", "dep:tokio", "dep:tower-http", "dep:tower", "dep:notify",
 
 [dependencies]
 adler = "1.0.1"
+flate2 = "1"
+html5ever = "0.27"
+markup5ever_rcdom = "0.3"
+base64 = "0.22"
+percent-encoding = "2"
+roxmltree = "0.21"
 compress = "0.2.1"
 async-std = { version = "1.6", features = [ "attributes" ], optional = true }
 sqlx = { version = "0.5", features = [ "runtime-async-std-rustls", "postgres" ], optional = true }

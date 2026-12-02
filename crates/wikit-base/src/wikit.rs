@@ -502,6 +502,35 @@ impl LocalDictionary {
         return Err(WikitError::new("No such word or similar words"));
     }
 
+    pub(crate) fn visit_articles(&self, mut visit: impl FnMut(&str)) -> WikitResult<()> {
+        let file = File::open(&self.path)?;
+        let length = file.metadata()?.len();
+        if self
+            .head
+            .dbase
+            .checked_add(self.head.dsz)
+            .is_none_or(|end| end > length)
+        {
+            return Err(WikitError::new("Invalid Wikit data area"));
+        }
+        let mut reader = std::io::BufReader::new(file);
+        reader.seek(SeekFrom::Start(self.head.dbase))?;
+        let mut data = reader.take(self.head.dsz);
+        while data.limit() > 0 {
+            let mut header = [0; 5];
+            data.read_exact(&mut header)?;
+            let size = u32::from_be_bytes(header[1..].try_into().unwrap()) as u64;
+            if size > data.limit() || size > crate::dictionary::MAX_FILE_BYTES {
+                return Err(WikitError::new("Invalid Wikit article size"));
+            }
+            let mut bytes = vec![0; size as usize];
+            data.read_exact(&mut bytes)?;
+            if header[0] == DataEntryType::TXT as u8 {
+                visit(&String::from_utf8(bytes)?);
+            }
+        }
+        Ok(())
+    }
     pub fn get_script(&self) -> &str {
         &self.head.script
     }

@@ -1,0 +1,4 @@
+name = "Wikit"
+id = "com.zhqli.wikit"
+build = 20261031
+macos_minimum = "15.0"

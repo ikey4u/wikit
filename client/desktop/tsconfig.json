@@ -1,8 +1,0 @@
-{
-  "extends": "./.nsh/tsconfig.json",
-  "include": [
-    "App.tsx",
-    "../nsh/**/*.tsx",
-    ".nsh/types/nsh/globals.d.ts"
-  ]
-}

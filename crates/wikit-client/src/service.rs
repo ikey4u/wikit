@@ -1,19 +1,23 @@
+mod imports;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use url::Url;
+#[cfg(test)]
 use wikit_base::wikit::LocalDictionary;
+use wikit_base::{audio, dictionary::Dictionary as LocalBook};
 
 // Serializes state transactions, including commands arriving from different screens.
 static TRANSACTIONS: Mutex<()> = Mutex::new(());
 const MAX_HISTORY: usize = 200;
-const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
+static LAST_BOOK: Mutex<Option<(PathBuf, Arc<LocalBook>)>> = Mutex::new(None);
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -21,6 +25,7 @@ type Result<T> = std::result::Result<T, String>;
 #[serde(default)]
 struct State {
     sources: Vec<String>,
+    titles: std::collections::BTreeMap<String, String>,
     selected: String,
     history: Vec<Bookmark>,
     favorites: Vec<Bookmark>,
@@ -28,21 +33,23 @@ struct State {
     appearance: String,
 }
 
-#[derive(Clone, Serialize, Deserialize, PartialEq)]
-struct Bookmark {
-    dictionary: String,
-    word: String,
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Bookmark {
+    pub dictionary: String,
+    pub word: String,
 }
 
-#[derive(Serialize)]
-struct Dictionary {
-    id: String,
-    name: String,
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Dictionary {
+    pub id: String,
+    pub name: String,
+    /// Display address for a live server. Imported files are always on-device.
+    pub server: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
-enum Request {
+pub enum Request {
     Snapshot,
     AddSource { source: String },
     RemoveSource { index: usize },
@@ -53,6 +60,7 @@ enum Request {
     SaveNotes { notes: String },
     Appearance { appearance: String },
     Import { source: String },
+    ImportFiles { paths: Vec<PathBuf> },
     Preview { path: String },
 }
 
@@ -158,19 +166,30 @@ fn catalog(state: &State) -> (Vec<Dictionary>, Vec<String>) {
             let url = source_url(source)?;
             if url.scheme() == "file" {
                 let path = url.to_file_path().map_err(|_| "Invalid file URI")?;
-                let dict = LocalDictionary::load(path).map_err(|e| e.to_string())?;
+                let name = match state.titles.get(source).filter(|_| path.is_file()) {
+                    Some(title) => title.clone(),
+                    None => LocalBook::open(path)
+                        .map_err(|e| e.to_string())?
+                        .name()
+                        .to_owned(),
+                };
                 Ok(vec![Dictionary {
                     id: dictionary_id(source, "local"),
-                    name: dict.head.name,
+                    name,
+                    server: None,
                 }])
             } else {
                 let list: Vec<wikit_proto_meta::Meta> =
                     get(&url, "list", &[])?.json().map_err(|e| e.to_string())?;
+                let server = url[url::Position::BeforeHost..url::Position::AfterPath]
+                    .trim_end_matches('/')
+                    .to_owned();
                 Ok(list
                     .into_iter()
                     .map(|d| Dictionary {
                         id: dictionary_id(source, &d.id),
                         name: d.name,
+                        server: Some(server.clone()),
                     })
                     .collect())
             }
@@ -219,7 +238,7 @@ fn escape(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn lookup(state: &State, id: &str, word: &str) -> Result<Value> {
+fn lookup(state: &State, id: &str, word: &str, embed_remote_audio: bool) -> Result<Value> {
     let (key, remote) = id.split_once(':').ok_or("Select a dictionary first")?;
     let source = state
         .sources
@@ -229,20 +248,44 @@ fn lookup(state: &State, id: &str, word: &str) -> Result<Value> {
     let url = source_url(source)?;
     let (entries, style, script, base) = if url.scheme() == "file" {
         let path = url.to_file_path().map_err(|_| "Invalid dictionary path")?;
-        let dict = LocalDictionary::load(&path).map_err(|e| e.to_string())?;
+        let dict = if state.titles.contains_key(source) {
+            let mut cached = LAST_BOOK
+                .lock()
+                .map_err(|_| "Dictionary cache unavailable")?;
+            if cached.as_ref().is_none_or(|(last, _)| last != &path) {
+                *cached = Some((
+                    path.clone(),
+                    Arc::new(LocalBook::open(&path).map_err(|e| e.to_string())?),
+                ));
+            }
+            Arc::clone(&cached.as_ref().unwrap().1)
+        } else {
+            Arc::new(LocalBook::open(&path).map_err(|e| e.to_string())?)
+        };
         let base = Url::from_directory_path(path.parent().ok_or("Invalid path")?)
             .map_err(|_| "Invalid path")?
             .to_string();
+        let mut entries = dict.lookup(word).map_err(|e| e.to_string())?;
+        for (_, html) in &mut entries {
+            if let Some(rendered) = audio::rewrite(html, |key| {
+                Some(
+                    dict.audio(key)
+                        .map(|data| audio::data_url(key, &data))
+                        .unwrap_or_else(|| "data:audio/wav;base64,".into()),
+                )
+            }) {
+                *html = rendered;
+            }
+        }
         (
-            dict.lookup(wikit_base::util::normalize_word(word))
-                .map_err(|e| e.to_string())?,
-            dict.head.style,
-            dict.head.script,
+            entries,
+            dict.style().to_owned(),
+            dict.script().to_owned(),
             base,
         )
     } else {
         let query = [("word", word), ("dictname", remote)];
-        let entries: Vec<(String, String)> = get(&url, "query", &query)?
+        let mut entries: Vec<(String, String)> = get(&url, "query", &query)?
             .json()
             .map_err(|e| e.to_string())?;
         let style = get(&url, "style", &[("dictname", remote)])?
@@ -255,7 +298,7 @@ fn lookup(state: &State, id: &str, word: &str) -> Result<Value> {
         let asset_path = get(&url, "base", &[("dictname", remote)])
             .ok()
             .and_then(|r| r.text().ok());
-        let mut base = url;
+        let mut base = url.clone();
         let _ = base.set_username("");
         let _ = base.set_password(None);
         let base_url = format!("{}/", base.as_str().trim_end_matches('/'));
@@ -264,6 +307,50 @@ fn lookup(state: &State, id: &str, word: &str) -> Result<Value> {
             .filter(|asset| asset.origin() == base.origin())
             .map(|asset| asset.to_string())
             .unwrap_or(base_url);
+        let assets = Url::parse(&asset_base).map_err(|e| e.to_string())?;
+        let fetch_audio = if !embed_remote_audio && url.username().is_empty() {
+            None
+        } else {
+            Some(http()?)
+        };
+        let mut sounds = std::collections::HashMap::new();
+        for (_, html) in &mut entries {
+            if let Some(rendered) = audio::rewrite(html, |key| {
+                let address = audio::asset_url(&assets, key)?;
+                let Some(client) = &fetch_audio else {
+                    return Some(address);
+                };
+                // WebViews do not inherit the Rust client's Basic credentials.
+                // The media root above was constrained to this server's origin.
+                Some(
+                    sounds
+                        .entry(key.to_owned())
+                        .or_insert_with(|| {
+                            use std::io::Read;
+                            let request = client.get(address);
+                            let request = if url.username().is_empty() {
+                                request
+                            } else {
+                                request.basic_auth(url.username(), url.password())
+                            };
+                            let bytes = request
+                                .send()
+                                .and_then(|r| r.error_for_status())
+                                .ok()
+                                .and_then(|r| {
+                                    let mut bytes = Vec::new();
+                                    let limit = wikit_base::dictionary::MAX_FILE_BYTES;
+                                    r.take(limit + 1).read_to_end(&mut bytes).ok()?;
+                                    (bytes.len() as u64 <= limit).then_some(bytes)
+                                });
+                            audio::data_url(key, bytes.as_deref().unwrap_or_default())
+                        })
+                        .clone(),
+                )
+            }) {
+                *html = rendered;
+            }
+        }
         (entries, style, script, asset_base)
     };
     let mut seen = std::collections::HashSet::new();
@@ -281,8 +368,9 @@ fn lookup(state: &State, id: &str, word: &str) -> Result<Value> {
     if entries.is_empty() {
         body.push_str("<p>No matching entry. Try another spelling.</p>");
     }
+    let audio_script = include_str!("service/audio.js");
     let html = format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base href="{}"><style>body{{font-family:system-ui,sans-serif;margin:20px;line-height:1.6;overflow-wrap:anywhere}}img,video{{max-width:100%}}article+article{{border-top:1px solid #ddd;margin-top:24px}}{style}</style></head><body>{body}<script>{script}</script></body></html>"#,
+        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base href="{}"><style>body{{font-family:system-ui,sans-serif;margin:20px;line-height:1.6;overflow-wrap:anywhere}}img,video{{max-width:100%}}article+article{{border-top:1px solid #ddd;margin-top:24px}}</style><style>{style}</style></head><body>{body}<script>{audio_script}</script><script>{script}</script></body></html>"#,
         escape(&base)
     );
     Ok(
@@ -290,56 +378,27 @@ fn lookup(state: &State, id: &str, word: &str) -> Result<Value> {
     )
 }
 
-fn import(root: &Path, source: &str) -> Result<String> {
-    let dir = root.join("dictionaries");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let mut target = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
-    let mut input: Box<dyn Read> =
-        if source.starts_with("https://") || source.starts_with("http://") {
-            Box::new(
-                http()?
-                    .get(source)
-                    .send()
-                    .and_then(|r| r.error_for_status())
-                    .map_err(|e| e.to_string())?,
-            )
-        } else {
-            let path = if source.starts_with("file://") {
-                Url::parse(source)
-                    .map_err(|e| e.to_string())?
-                    .to_file_path()
-                    .map_err(|_| "Invalid file path")?
-            } else {
-                PathBuf::from(source)
-            };
-            Box::new(fs::File::open(path).map_err(|e| e.to_string())?)
-        };
-    let size = std::io::copy(&mut input.by_ref().take(MAX_DOWNLOAD + 1), &mut target)
-        .map_err(|e| e.to_string())?;
-    if size > MAX_DOWNLOAD {
-        return Err("Dictionary exceeds 512 MiB".into());
-    }
-    // Validate before publishing the imported source.
-    let dictionary = LocalDictionary::load(target.path())
-        .map_err(|e| format!("Invalid Wikit dictionary: {e}"))?;
-    dictionary
-        .lookup("")
-        .map_err(|e| format!("Invalid Wikit index: {e}"))?;
-    let path = target.path().with_extension("wikit");
-    target.persist(&path).map_err(|e| e.to_string())?;
-    Url::from_file_path(path)
-        .map(|u| u.to_string())
-        .map_err(|_| "Invalid imported path".into())
-}
-
 pub fn dispatch(root: &Path, payload: &str) -> Result<String> {
     let request: Request = serde_json::from_str(payload).map_err(|e| e.to_string())?;
+    serde_json::to_string(&execute(root, request)?).map_err(|e| e.to_string())
+}
+
+pub fn execute(root: &Path, request: Request) -> Result<Value> {
+    execute_for_view(root, request, false)
+}
+
+pub(super) fn execute_for_view(
+    root: &Path,
+    request: Request,
+    embed_remote_audio: bool,
+) -> Result<Value> {
     let _transaction = TRANSACTIONS
         .lock()
         .map_err(|_| "Settings transaction failed")?;
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let mut state = read_state(root)?;
     let mut changed = true;
+    let mut imported = None;
     let value = match request {
         Request::Snapshot => {
             changed = false;
@@ -357,6 +416,7 @@ pub fn dispatch(root: &Path, payload: &str) -> Result<String> {
                 return Err("Source no longer exists".into());
             }
             let removed = state.sources.remove(index);
+            state.titles.remove(&removed);
             let prefix = format!("{}:", source_id(&removed));
             if state.selected.starts_with(&prefix) {
                 state.selected.clear();
@@ -379,7 +439,7 @@ pub fn dispatch(root: &Path, payload: &str) -> Result<String> {
             if word.len() > 512 {
                 return Err("Search text is too long".into());
             }
-            let result = lookup(&state, &dictionary, &word)?;
+            let result = lookup(&state, &dictionary, &word, embed_remote_audio)?;
             state.selected = dictionary.clone();
             let bookmark = Bookmark { dictionary, word };
             state.history.retain(|b| b != &bookmark);
@@ -412,8 +472,11 @@ pub fn dispatch(root: &Path, payload: &str) -> Result<String> {
             json!({"ok":true})
         }
         Request::Import { source } => {
-            let source = import(root, &source)?;
-            state.sources.push(source);
+            imported = Some(imports::source(root, &source, &mut state)?);
+            snapshot(&state, root)
+        }
+        Request::ImportFiles { paths } => {
+            imported = Some(imports::files(root, paths, false, &mut state)?);
             snapshot(&state, root)
         }
         Request::Preview { path } => {
@@ -433,7 +496,10 @@ pub fn dispatch(root: &Path, payload: &str) -> Result<String> {
     if changed || !root.join("client.json").exists() {
         save(root, &state)?;
     }
-    serde_json::to_string(&value).map_err(|e| e.to_string())
+    if let Some(directory) = imported {
+        let _ = directory.keep();
+    }
+    Ok(value)
 }
 
 #[cfg(test)]

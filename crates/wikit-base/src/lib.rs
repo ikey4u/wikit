@@ -9,6 +9,7 @@
 //! # Ok::<(), wikit_base::WikitError>(())
 //! ```
 
+pub mod audio;
 pub mod dictionary;
 pub mod resources;
 pub use dictionary::Dictionary;

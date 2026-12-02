@@ -1,0 +1,6 @@
+# Chromium's Windows sandbox uses this executable for renderer processes.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
+[env]
+# GPUI's styled component code generation needs more compiler worker stack.
+RUST_MIN_STACK = "33554432"

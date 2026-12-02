@@ -1,0 +1,41 @@
+name: Desktop release packages
+on:
+  push:
+    branches: ['release/desktop-preview-1']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, name: linux-x64}
+          - {os: macos-15, name: macos-arm64}
+          - {os: windows-2022, name: windows-x64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_RELEASE_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Select Rust toolchain
+        run: rustup default 1.99.1
+      - name: Install Linux GUI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libvulkan1
+      - name: Build and verify extracted desktop bundle
+        run: python scripts/archive-desktop.py --tag desktop-v0.6.0-alpha.2 --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.name }}
+          path: dist/*
+          compression-level: 0
+          if-no-files-found: error

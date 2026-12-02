@@ -9,11 +9,12 @@ use std::convert::TryInto;
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::Arc;
 
+use crate::dictionary::MAX_FILE_BYTES;
 use adler::Adler32;
 use chrono::{DateTime, Local};
-use compress::zlib;
-use encoding_rs::GB18030;
+use encoding_rs::Encoding;
 use indicatif::ProgressBar;
 use nom::number::streaming::{be_u32, le_u32};
 use nom::{cond, count, do_parse, map_res, pair, regex, take, take_until, tuple};
@@ -38,6 +39,36 @@ struct MDXInfo {
 pub struct MDXDict {
     pub header: HashMap<String, String>,
     pub entries: Vec<(String, String)>,
+}
+
+/// Resolve MDict's standalone entry aliases for lookup; conversion keeps the original source records.
+pub(crate) fn lookup_entries(entries: Vec<(String, String)>) -> Vec<(String, Arc<str>)> {
+    let mut records: Vec<_> = entries
+        .into_iter()
+        .map(|(key, body)| (key, Arc::<str>::from(body)))
+        .collect();
+    let keys: HashMap<_, _> = records
+        .iter()
+        .enumerate()
+        .map(|(i, (key, _))| (key.clone(), i))
+        .collect();
+    for i in 0..records.len() {
+        let mut target = i;
+        let mut visited = std::collections::HashSet::new();
+        while let Some(link) = records[target].1.trim().strip_prefix("@@@LINK=") {
+            let Some(&next) = keys.get(&util::normalize_word(link)) else {
+                break;
+            };
+            if !visited.insert(target) {
+                break;
+            }
+            target = next;
+        }
+        if target != i && !records[target].1.trim().starts_with("@@@LINK=") {
+            records[i].1 = Arc::clone(&records[target].1);
+        }
+    }
+    records
 }
 
 fn read_key_record<'a>(data: &'a [u8], info: &MDXInfo) -> AnyResult<(&'a [u8], u64, &'a [u8])> {
@@ -81,16 +112,15 @@ fn mdx_decrypt(mut cipher: Vec<u8>, key: Vec<u8>) -> AnyResult<Vec<u8>> {
 }
 
 fn mdx_decode(mdxinfo: &MDXInfo, buffer: &[u8]) -> AnyResult<String> {
-    let word_text = match mdxinfo.encoding.as_str() {
-        "GB18030" => {
-            let (word_text, _encoding_used, _has_malformed_chars) = GB18030.decode(buffer);
-            word_text.to_string()
-        }
-        _ => String::from_utf8(buffer.to_vec())
-            .context(elog!("invalid utf8 word text"))?
-            .replace("\x00", ""),
-    };
-    Ok(word_text)
+    let encoding =
+        Encoding::for_label(mdxinfo.encoding.as_bytes()).context("Unsupported MDX encoding")?;
+    let (text, _, malformed) = encoding.decode(buffer);
+    anyhow::ensure!(
+        !malformed,
+        "Invalid text in MDX encoding {}",
+        mdxinfo.encoding
+    );
+    Ok(text.trim_end_matches('\0').to_owned())
 }
 
 impl MDXInfo {
@@ -102,18 +132,23 @@ impl MDXInfo {
         } else {
             return Err(elog!("[!] No engine version"));
         };
+        anyhow::ensure!(
+            (1.0..3.0).contains(&version),
+            "Unsupported MDX engine version {version}"
+        );
         let version = (version * 10.0) as u32;
 
         let integersz = if version < 20 { 4 } else { 8 };
 
-        let encoding = if let Some(encoding) = meta.get("Encoding") {
-            if encoding.contains("GBK") || encoding.contains("GB2312") {
-                String::from("GB18030")
-            } else {
-                encoding.to_owned()
-            }
-        } else {
-            String::from("UTF-8")
+        let encoding = match meta
+            .get("Encoding")
+            .map(|s| s.to_ascii_uppercase())
+            .as_deref()
+        {
+            Some("UTF-16LE" | "UTF-16" | "UTF16") => "UTF-16".to_owned(),
+            Some("GBK" | "GB2312") => "GB18030".to_owned(),
+            Some(s) if !s.is_empty() => s.to_owned(),
+            _ => "UTF-8".to_owned(),
         };
 
         let encid = if let Some(encid) = meta.get("Encrypted") {
@@ -132,6 +167,7 @@ impl MDXInfo {
             0
         };
 
+        anyhow::ensure!(matches!(encid, 0 | 2), "Unsupported MDX encryption {encid}");
         Ok(MDXInfo {
             version,
             encoding,
@@ -150,6 +186,10 @@ struct MdxPacket<'a> {
 
 impl<'a> MdxPacket<'a> {
     fn new(buf: &'a [u8], packetsz: u64) -> AnyResult<Self> {
+        anyhow::ensure!(
+            (8..=buf.len() as u64).contains(&packetsz),
+            "Invalid MDX packet length"
+        );
         let r: NomResult<_> = tuple!(buf, le_u32, take!(4), take!(packetsz - 8));
         let (remain, (packtype, adler32buf, data)) = r.context(elog!("parse mdx packet header"))?;
         let adler32 = u32::from_be_bytes(
@@ -164,19 +204,71 @@ impl<'a> MdxPacket<'a> {
             remain,
         })
     }
+    fn unpack(&self, size: u64) -> AnyResult<Vec<u8>> {
+        anyhow::ensure!(size <= MAX_FILE_BYTES, "MDX block exceeds size limit");
+        let data = match self.packtype {
+            0 => self.data.to_vec(),
+            1 => minilzo_rs::LZO::init()?.decompress_safe(self.data, size as usize)?,
+            2 => {
+                let mut data = Vec::new();
+                flate2::read::ZlibDecoder::new(self.data)
+                    .take(size + 1)
+                    .read_to_end(&mut data)?;
+                data
+            }
+            tag => anyhow::bail!("Unknown MDX compression {tag}"),
+        };
+        anyhow::ensure!(data.len() as u64 == size, "MDX block length mismatch");
+        let mut adler = Adler32::new();
+        adler.write_slice(&data);
+        anyhow::ensure!(
+            adler.checksum() == self.adler32,
+            "MDX block checksum mismatch"
+        );
+        Ok(data)
+    }
 }
 
 // parse_mdx will parse mdx file into list of (word, meaning) pair, all words are space trimed and
 // converted into lowercase.
 pub fn parse_mdx(mdxpath: &str, option: Option<ParseOption>) -> AnyResult<MDXDict> {
-    let mut mdict = MDXDict::default();
+    let mut entries = Vec::new();
+    let header = records(Path::new(mdxpath), option, false, |key, body, info| {
+        entries.push((util::normalize_word(key), mdx_decode(info, body)?));
+        Ok(())
+    })?;
+    Ok(MDXDict { header, entries })
+}
 
+pub(crate) fn read_mdd(path: &Path, mut visit: impl FnMut(String, &[u8])) -> AnyResult<()> {
+    records(path, None, true, |key, body, _| {
+        visit(key, body);
+        Ok(())
+    })?;
+    Ok(())
+}
+
+fn records(
+    path: &Path,
+    option: Option<ParseOption>,
+    binary: bool,
+    mut visit: impl FnMut(String, &[u8], &MDXInfo) -> AnyResult<()>,
+) -> AnyResult<HashMap<String, String>> {
     let mut buf = Vec::new();
-    File::open(mdxpath)
-        .context(elog!("failed to open {}", mdxpath))?
+    File::open(path)
+        .with_context(|| format!("Cannot open {}", path.display()))?
+        .take(MAX_FILE_BYTES + 1)
         .read_to_end(&mut buf)
-        .context(elog!("cannot read mdx file {}", mdxpath))?;
+        .context("Cannot read MDict file")?;
 
+    anyhow::ensure!(
+        buf.len() as u64 <= MAX_FILE_BYTES && buf.len() >= 8,
+        "Invalid MDX length"
+    );
+    anyhow::ensure!(
+        u32::from_be_bytes(buf[..4].try_into()?) as usize <= buf.len() - 8,
+        "Invalid MDX header length"
+    );
     log::info!("[+] Parse header ...");
     let mdict_header: NomResult<_> = do_parse!(&buf[..],
         size: be_u32 >>
@@ -208,16 +300,15 @@ pub fn parse_mdx(mdxpath: &str, option: Option<ParseOption>) -> AnyResult<MDXDic
             }
         ) >> ( meta )
     );
-    let (buf, meta) = mdict_header?;
-    mdict.header = meta;
-    log::info!("[+] Got header\n{:#x?}", mdict.header);
-    if let Some(option) = option {
-        if option == ParseOption::OnlyHeader {
-            return Ok(mdict);
-        }
+    let (buf, mut meta) = mdict_header?;
+    if option == Some(ParseOption::OnlyHeader) {
+        return Ok(meta);
     }
-
-    let mdxinfo = &MDXInfo::new(&mdict.header)?;
+    let mut info = MDXInfo::new(&meta)?;
+    if binary {
+        info.encoding = "UTF-16".into();
+    }
+    let mdxinfo = &info;
 
     log::info!("[+] Parse words ...");
     // words: Vec<(word_text: String, meaning_offset: u64)>
@@ -229,7 +320,7 @@ pub fn parse_mdx(mdxpath: &str, option: Option<ParseOption>) -> AnyResult<MDXDic
         //     word_count: u64,
         // )
         layout: map_res!(take!(if mdxinfo.version < 20 { 16usize } else { 44usize }),
-            |x: &[u8]| -> AnyResult<(u64, u64, u64, u64)> {
+            |x: &[u8]| -> AnyResult<(u64, u64, u64, u64, u64)> {
                 if mdxinfo.encid == 1 {
                     return Err(elog!("words layout is encrypted by the creator"));
                 }
@@ -251,7 +342,7 @@ pub fn parse_mdx(mdxpath: &str, option: Option<ParseOption>) -> AnyResult<MDXDic
                 let layout: NomResult<_> = do_parse!(layoutbuf,
                     word_block_count: take!(mdxinfo.integersz) >>
                     word_count: take!(mdxinfo.integersz) >>
-                    _word_info_unpack_size: cond!(mdxinfo.version >= 20, take!(mdxinfo.integersz)) >>
+                    word_info_unpack_size: cond!(mdxinfo.version >= 20, take!(mdxinfo.integersz)) >>
                     word_info_size: take!(mdxinfo.integersz) >>
                     word_block_size: take!(mdxinfo.integersz) >> (
                         (
@@ -259,6 +350,7 @@ pub fn parse_mdx(mdxpath: &str, option: Option<ParseOption>) -> AnyResult<MDXDic
                             bytes_to_u64(word_block_size, true),
                             bytes_to_u64(word_block_count, true),
                             bytes_to_u64(word_count, true),
+                            word_info_unpack_size.map(|size| bytes_to_u64(size, true)).unwrap_or(0),
                         )
                     )
                 );
@@ -271,38 +363,22 @@ pub fn parse_mdx(mdxpath: &str, option: Option<ParseOption>) -> AnyResult<MDXDic
         // infos: Vec<block_word_count: u64, packsz: u64, unpacksz: u64>
         infos: map_res!(take!(layout.0 as usize),
             |x: &[u8]| -> AnyResult<Vec<(u64, u64, u64)>> {
-                let mut infosbuf = if mdxinfo.version < 20 {
+                let infos_data = if mdxinfo.version < 20 {
                     x.to_vec()
                 } else {
-                    let r: NomResult<_> = tuple!(x, le_u32, take!(4));
-                    let (data, (packtype, adler32buf)) = r.context(elog!("take adler failed"))?;
-
-                    let data = if mdxinfo.encid == 2 {
-                        let ripemed128_message = [
-                            adler32buf[0], adler32buf[1], adler32buf[2], adler32buf[3],
-                            0x95, 0x36, 0x00, 0x00,
-                        ];
-                        let mut ripemd128 = Ripemd128::new();
-                        ripemd128.input(ripemed128_message);
-                        let ripemd128_key = ripemd128.result();
-                        let cipher = x[8..].to_vec();
-                        let decrypt_key = ripemd128_key.to_vec();
-                        mdx_decrypt(cipher, decrypt_key).context(elog!("mdx_decrypt failed"))?
+                    let packet = MdxPacket::new(x, x.len() as u64)?;
+                    if mdxinfo.encid == 2 {
+                        let mut ripemd = Ripemd128::new();
+                        ripemd.input(packet.adler32.to_be_bytes());
+                        ripemd.input([0x95, 0x36, 0x00, 0x00]);
+                        let decoded = mdx_decrypt(packet.data.to_vec(), ripemd.result().to_vec())?;
+                        MdxPacket { data: &decoded, ..packet }.unpack(layout.4)?
                     } else {
-                        data.to_vec()
-                    };
-
-                    if packtype != 0 {
-                        let mut infosbuf = vec![];
-                        zlib::Decoder::new(&data[..])
-                            .read_to_end(&mut infosbuf)
-                            .context(elog!("zlib decoding failed"))?;
-                        infosbuf
-                    } else {
-                        data
+                        packet.unpack(layout.4)?
                     }
                 };
 
+                let mut infosbuf = infos_data.as_slice();
                 let mut infos = vec![];
 
                 let get_word_size = |chrcnt| -> u64 {
@@ -344,7 +420,7 @@ pub fn parse_mdx(mdxpath: &str, option: Option<ParseOption>) -> AnyResult<MDXDic
                     let (remain, info) = info.context(elog!("failed to parse mdx words info"))?;
                     log::trace!("[+] block_word_count[{}] contians {} words", i, info.0);
                     infos.push(info);
-                    infosbuf = remain.to_vec();
+                    infosbuf = remain;
                 }
                 Ok(infos)
             } // lambda
@@ -355,31 +431,12 @@ pub fn parse_mdx(mdxpath: &str, option: Option<ParseOption>) -> AnyResult<MDXDic
             |mut x: &[u8]| -> AnyResult<Vec<(String, u64)>> {
                 let mut words = vec![];
                 for i in 0..infos.len() {
-                    if x.len() == 0 {
-                        break;
-                    }
+                    anyhow::ensure!(!x.is_empty(), "Missing MDX key block");
 
-                    let (_block_word_count, packsz, unpacksz) = infos[i];
+                    let (block_word_count, packsz, unpacksz) = infos[i];
                     let packet = MdxPacket::new(x, packsz).context(elog!("mdxpacket error"))?;
 
-                    let data = if packet.packtype == 1 {
-                        minilzo_rs::LZO::init().context(elog!("failed to initialize minilzo"))?
-                            .decompress_safe(&packet.data[..], unpacksz as usize)
-                            .context(elog!("lzo decompress failed"))?
-                    } else if packet.packtype == 2 {
-                        let mut data = vec![];
-                        zlib::Decoder::new(packet.data).read_to_end(&mut data)
-                            .context(elog!("zlib decoding failed"))?;
-                        let mut adler = Adler32::new();
-                        adler.write_slice(&data[..]);
-                        if adler.checksum() != packet.adler32 {
-                            return Err(elog!("wrong word block {} adler32", i));
-                        }
-                        data
-                    } else {
-                        packet.data.to_vec()
-                    };
-
+                    let data = packet.unpack(unpacksz)?;
                     let mut data = &data[..];
                     let mut subwords: Vec<(String, u64)> = vec![];
                     loop {
@@ -398,10 +455,12 @@ pub fn parse_mdx(mdxpath: &str, option: Option<ParseOption>) -> AnyResult<MDXDic
                         data = remain;
                     }
                     log::trace!("[+] word_list[{}] contains {} words", i, subwords.len());
+                    anyhow::ensure!(subwords.len() as u64 == block_word_count, "MDX key block count mismatch");
                     words.append(&mut subwords);
 
                     x = packet.remain;
                 }
+                anyhow::ensure!(words.len() as u64 == layout.3 && x.is_empty(), "MDX key index mismatch");
                 Ok(words)
             }
         ) >>
@@ -410,9 +469,7 @@ pub fn parse_mdx(mdxpath: &str, option: Option<ParseOption>) -> AnyResult<MDXDic
         )
     ); // words parsing
     let (buf, words) = words.context(elog!("word parsing failed"))?;
-    mdict
-        .header
-        .insert("WordCount".to_owned(), words.len().to_string());
+    meta.insert("WordCount".to_owned(), words.len().to_string());
     log::info!("[+] Got {} words", words.len());
 
     log::info!("[+] Parse meanings ...");
@@ -421,6 +478,9 @@ pub fn parse_mdx(mdxpath: &str, option: Option<ParseOption>) -> AnyResult<MDXDic
         _word_count: take!(mdxinfo.integersz)  >>
         _meaning_info_size: take!(mdxinfo.integersz) >>
         meaning_block_size: take!(mdxinfo.integersz) >>
+        _bounded: map_res!(take!(0), |_: &[u8]| -> AnyResult<()> {
+            anyhow::ensure!(bytes_to_u64(meaning_block_count,true) <= buf.len() as u64 / (2 * mdxinfo.integersz as u64), "Invalid record block count"); Ok(())
+        }) >>
         meanings: map_res!(
             tuple!(
                 // meanings info of vector of (packsz, unpacksz) with length of meaning_block_count
@@ -439,34 +499,8 @@ pub fn parse_mdx(mdxpath: &str, option: Option<ParseOption>) -> AnyResult<MDXDic
                     let unpacksz = bytes_to_u64(unpacksz, true);
                     let packet = MdxPacket::new(meaningsbuf, packsz as u64)
                         .context(elog!("failed to create MdxPacket"))?;
-                    let mut unpackbuf = if mdxinfo.version < 20 {
-                        if packet.packtype != 0 {
-                            minilzo_rs::LZO::init()
-                                .context(elog!("failed to initialize lzo"))?
-                                .decompress_safe(&packet.data[..], unpacksz as usize)
-                                .context(elog!("meanings lzo decompress failed"))?
-                        } else {
-                            packet.data.to_vec()
-                        }
-                    } else {
-                        let unpackbuf = if packet.packtype != 0 {
-                            let mut unpackbuf: Vec<u8> = Vec::new();
-                            zlib::Decoder::new(packet.data)
-                                .read_to_end(&mut unpackbuf)
-                                .context(elog!("zlib decoding failed"))?;
-                            unpackbuf
-                        } else {
-                            packet.data.to_vec()
-                        }
-                         ;
-                        let mut adler = Adler32::new();
-                        adler.write_slice(&unpackbuf[..]);
-                        if adler.checksum() != packet.adler32 {
-                            return Err(elog!("[x] wrong adler32 for meaning block"));
-                        }
-                        unpackbuf
-                    };
-                    meanings.append(&mut unpackbuf);
+                    anyhow::ensure!(unpacksz <= MAX_FILE_BYTES - meanings.len() as u64, "MDX records exceed size limit");
+                    meanings.extend(packet.unpack(unpacksz)?);
                     meaningsbuf = packet.remain;
                 }
                 Ok(meanings)
@@ -479,41 +513,29 @@ pub fn parse_mdx(mdxpath: &str, option: Option<ParseOption>) -> AnyResult<MDXDic
     // ignore the remained buffer
     let (_, meanings) = meanings.context(elog!("failed to parse meaning "))?;
 
-    let mut word_meaning_list: Vec<(String, String)> = vec![];
     log::info!("[+] Combine words and meanings ...");
     let wordcnt = words.len();
     let bar = ProgressBar::new(wordcnt as u64);
-    for i in 0..wordcnt {
+    let mut offsets: Vec<_> = words.iter().map(|(_, offset)| *offset).collect();
+    offsets.sort_unstable();
+    offsets.dedup();
+    for (word, offset) in words {
         bar.inc(1);
-        let (start, word) = (words[i].1 as usize, words[i].0.clone());
-        let end = if i == 0 {
-            // the first element
-            if words.len() == 1 {
-                meanings.len()
-            } else {
-                words[1].1 as usize
-            }
-        } else if i == words.len() - 1 {
-            // the last element
-            meanings.len()
-        } else {
-            // middle element
-            words[i + 1].1 as usize
-        };
+        let start = usize::try_from(offset)?;
+        let next = offsets.partition_point(|&n| n <= offset);
+        let end = offsets
+            .get(next)
+            .copied()
+            .map(usize::try_from)
+            .transpose()?
+            .unwrap_or(meanings.len());
         let meaning_bytes = meanings
             .get(start..end)
             .context(elog!("Invalid MDX record offsets"))?;
-        let meaning = mdx_decode(&mdxinfo, meaning_bytes).context(elog!(
-            "failed to decode meaning {:x?} with encode {}",
-            meaning_bytes,
-            mdxinfo.encoding
-        ))?;
-        word_meaning_list.push((util::normalize_word(word), meaning));
+        visit(word, meaning_bytes, mdxinfo)?;
     }
-    bar.finish_with_message("Parsing MDX is done!");
-    mdict.entries = word_meaning_list;
-
-    Ok(mdict)
+    bar.finish_with_message("Parsing MDict is done");
+    Ok(meta)
 }
 
 pub fn create_mdx<P: AsRef<Path>>(

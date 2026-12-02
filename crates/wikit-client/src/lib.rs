@@ -1,38 +1,100 @@
-//! Native business logic shared by all three NSH applications.
+//! Framework-independent client operations shared by desktop and mobile.
 mod service;
+pub use service::{Bookmark, Dictionary, Request, dispatch, execute};
 
-use nsh_core::prelude::*;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::path::PathBuf;
 
-#[native_module("wikit/native")]
-fn native(registry: &mut Registry) {
-    registry.module::<Wikit>();
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub dictionaries: Vec<Dictionary>,
+    pub errors: Vec<String>,
+    pub sources: Vec<String>,
+    pub selected: String,
+    pub history: Vec<Bookmark>,
+    pub favorites: Vec<Bookmark>,
+    pub notes: String,
+    pub appearance: String,
+    pub data_directory: String,
 }
 
-/// Dictionary operations using the shared app request and response schema.
-#[module]
-pub struct Wikit;
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Definition {
+    pub html: String,
+    pub base_url: String,
+    pub word: String,
+    pub dictionary: String,
+    pub count: usize,
+}
 
-#[module]
-impl Wikit {
-    /// Execute an operation outside the UI thread, in the host's app data directory.
-    pub async fn request(sys: System, payload: String) -> Result<String, String> {
-        let directory = sys
-            .data_dir
-            .ok_or("The native host did not provide an app data directory")?;
-        blocking(move || service::dispatch(&directory, &payload))
-            .await
-            .map_err(|e| e.to_string())?
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HtmlPage {
+    pub html: String,
+    pub base_url: String,
+}
+
+/// A client owns its platform-provided private data location, not a UI runtime.
+#[derive(Clone)]
+pub struct Client {
+    pub directory: PathBuf,
+}
+
+impl Client {
+    pub fn new(directory: PathBuf) -> Self {
+        Self { directory }
     }
 
-    /// Pick a dictionary on desktop. Mobile clients import by download or sandbox path.
-    pub async fn pick_dictionary() -> Result<String, String> {
-        use nsh_core::file_dialog::{FileFilter, OpenDialog};
-        let paths =
-            pick_paths(OpenDialog::files().filter(FileFilter::new("Wikit dictionary", ["wikit"])))
-                .await?;
-        Ok(paths
-            .and_then(|v| v.into_iter().next())
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default())
+    /// Custom-origin readers cannot load media directly from private HTTP origins.
+    pub fn request_for_custom_origin<T: DeserializeOwned>(
+        &self,
+        request: Request,
+    ) -> Result<T, String> {
+        serde_json::from_value(service::execute_for_view(&self.directory, request, true)?)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Blocking disk/network operation: callers schedule this off the UI thread.
+    pub fn request<T: DeserializeOwned>(&self, request: Request) -> Result<T, String> {
+        serde_json::from_value(execute(&self.directory, request)?).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_desktop_and_json_mobile_share_persisted_state() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("client.json"),
+            r#"{"sources":[],"appearance":"system"}"#,
+        )
+        .unwrap();
+        let client = Client::new(root.path().to_owned());
+        let initial: Snapshot = client.request(Request::Snapshot).unwrap();
+        assert!(initial.sources.is_empty());
+        let _: serde_json::Value = client
+            .request(Request::SaveNotes {
+                notes: "Shared notes 中文".into(),
+            })
+            .unwrap();
+        let mobile: Snapshot =
+            serde_json::from_str(&dispatch(root.path(), r#"{"action":"snapshot"}"#).unwrap())
+                .unwrap();
+        assert_eq!(mobile.notes, "Shared notes 中文");
+        dispatch(
+            root.path(),
+            r#"{"action":"appearance","appearance":"dark"}"#,
+        )
+        .unwrap();
+        let restarted: Snapshot = Client::new(root.path().to_owned())
+            .request(Request::Snapshot)
+            .unwrap();
+        assert_eq!(restarted.appearance, "dark");
+        assert_eq!(restarted.notes, mobile.notes);
     }
 }
