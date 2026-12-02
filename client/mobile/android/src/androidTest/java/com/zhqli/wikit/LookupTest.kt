@@ -1,0 +1,178 @@
+package com.zhqli.wikit
+
+import android.app.Application
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.activity.ComponentActivity
+import android.webkit.WebView
+import androidx.core.view.allViews
+import java.util.concurrent.atomic.AtomicReference
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Rule
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class LookupTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun playPronunciationsFromEntry() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "audio-").toFile()
+        try {
+            val paths = org.json.JSONArray()
+            for (name in listOf("Voices.mdx", "Voices.mdd", "voices/Hello UK.wav")) {
+                val file = File(root, File(name).name)
+                instrumentation.context.assets.open("audio/$name").use { input -> file.outputStream().use(input::copyTo) }
+                paths.put(file.path)
+            }
+            val imported = DictionaryService.call(root, "importFiles", "paths" to paths)
+            val books = mutableListOf(imported.rows("dictionaries").single { it.getString("name") == "Voices" } to "data:")
+            val url = InstrumentationRegistry.getArguments().getString("wikitAudioServer")
+            if (url != null) {
+                val live = DictionaryService.call(root, "addSource", "source" to url)
+                books.add(live.rows("dictionaries").single { !it.isNull("server") && it.getString("name") == "Voices" } to "http")
+            }
+            lateinit var reader: ReaderModel
+            compose.runOnUiThread { reader = ReaderModel(context.applicationContext as Application, root) }
+            compose.setContent { Reader(reader) }
+            compose.waitUntil(90000) { !reader.busy }
+            for ((book, scheme) in books) {
+                compose.runOnUiThread { reader.search(book.getString("id"), "hello") }
+                compose.waitUntil(90000) { !reader.busy && reader.entry?.optString("dictionary") == book.getString("id") }
+                for (id in listOf("packed", "loose")) {
+                    val position = AtomicReference<FloatArray?>(null)
+                    compose.waitUntil(45000) {
+                        compose.runOnUiThread {
+                            val view = compose.activity.window.decorView.allViews.filterIsInstance<WebView>().firstOrNull()
+                            view?.evaluateJavascript("""
+                                (() => {
+                                  const link = document.querySelector('#$id');
+                                  if (!link || !link.href.startsWith('$scheme')) return null;
+                                  const r = link.getBoundingClientRect();
+                                  return [(r.x + r.width/2)*devicePixelRatio, (r.y + r.height/2)*devicePixelRatio];
+                                })()
+                            """.trimIndent()) { json ->
+                                if (json.startsWith("[")) {
+                                    val point = org.json.JSONArray(json)
+                                    val location = IntArray(2)
+                                    view.getLocationOnScreen(location)
+                                    position.set(floatArrayOf(location[0] + point.getDouble(0).toFloat(), location[1] + point.getDouble(1).toFloat()))
+                                }
+                            }
+                        }
+                        position.get() != null
+                    }
+                    val point = position.get()!!
+                    val down = android.os.SystemClock.uptimeMillis()
+                    for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                        val touch = android.view.MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action, point[0], point[1], 0)
+                        try {
+                            touch.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                            instrumentation.sendPointerSync(touch)
+                        } finally { touch.recycle() }
+                    }
+                    val ended = AtomicReference(false)
+                    compose.waitUntil(45000) {
+                        compose.runOnUiThread {
+                            compose.activity.window.decorView.allViews.filterIsInstance<WebView>().firstOrNull()?.evaluateJavascript("""
+                                Array.from(document.querySelectorAll('audio')).some(a =>
+                                    a.currentSrc === document.getElementById('$id').href &&
+                                    a.ended && !a.error && a.duration > 0.15 && a.currentTime >= a.duration - 0.05)
+                            """.trimIndent()) { ended.set(it == "true") }
+                        }
+                        ended.get()
+                    }
+                    android.util.Log.i("WikitAudio", "$scheme $id completed")
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun readIndependentMdxFixture() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val root = java.nio.file.Files.createTempDirectory(instrumentation.targetContext.cacheDir.toPath(), "mdx-").toFile()
+        try {
+            val file = File(root, "unicode.mdx")
+            instrumentation.context.assets.open(file.name).use { input -> file.outputStream().use(input::copyTo) }
+            val snapshot = DictionaryService.call(root, "importFiles", "paths" to org.json.JSONArray().put(file.path))
+            val id = snapshot.rows("dictionaries").single { it.getString("name") == "Unicode" }.getString("id")
+            val entry = DictionaryService.call(root, "lookup", "dictionary" to id, "word" to "alias")
+            assertTrue(entry.getString("html").contains("<b>文字</b>"))
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun importDictdDocumentsAndReadDefinition() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "formats-").toFile()
+        val selected = mutableListOf<android.net.Uri>()
+        val stem = "wikit-test-" + java.util.UUID.randomUUID()
+        try {
+            for ((suffix, data) in listOf("index" to "kat\tA\tD\n", "dict" to "cat")) {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "$stem.$suffix")
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                }
+                val uri = requireNotNull(context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+                selected.add(uri)
+                requireNotNull(context.contentResolver.openOutputStream(uri)).use { it.write(data.toByteArray()) }
+            }
+            lateinit var reader: ReaderModel
+            compose.runOnUiThread {
+                reader = ReaderModel(context.applicationContext as Application, root)
+            }
+            compose.waitUntil(30000) { !reader.busy }
+            compose.runOnUiThread { reader.importFiles(selected) }
+            compose.waitUntil(30000) { !reader.busy }
+            val book = reader.snapshot.rows("dictionaries").single { it.getString("name") == stem }
+            compose.runOnUiThread { reader.search(book.getString("id"), "kat") }
+            compose.waitUntil(30000) { !reader.busy }
+            assertTrue(reader.message, reader.entry?.getString("html")?.contains(">cat</article>") == true)
+        } finally {
+            selected.forEach { context.contentResolver.delete(it, null, null) }
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun switchDictionaryKeepsWord() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val root = java.nio.file.Files.createTempDirectory(instrumentation.targetContext.cacheDir.toPath(), "lookup").toFile()
+        try {
+            val books = listOf("First", "Second").map { name ->
+                val file = File(root, "$name.wikit")
+                instrumentation.context.assets.open(file.name).use { input -> file.outputStream().use(input::copyTo) }
+                DictionaryService.call(root, "import", "source" to file.path).rows("dictionaries").single { it.getString("name") == name }.getString("id")
+            }
+            lateinit var reader: ReaderModel
+            compose.runOnUiThread {
+                reader = ReaderModel(instrumentation.targetContext.applicationContext as Application, root)
+            }
+            compose.setContent { Reader(reader) }
+            compose.waitUntil(90000) { !reader.busy }
+            compose.onNode(hasSetTextAction()).performTextInput("cat")
+            compose.onNodeWithContentDescription("Look up").performClick()
+            compose.waitUntil(90000) { (!reader.busy && reader.entry != null) || reader.message.isNotEmpty() }
+            assertEquals(reader.message, 0, reader.entry?.optInt("count"))
+            compose.onNodeWithText("没有找到词条").assertExists()
+            compose.onNodeWithText("First").performClick()
+            compose.onNodeWithText("Second").performClick()
+            compose.waitUntil(90000) { (!reader.busy && reader.entry?.optString("dictionary") == books[1]) || reader.message.isNotEmpty() }
+            assertEquals(reader.message, books[1], reader.entry?.optString("dictionary"))
+            compose.onNodeWithText("cat").assertExists()
+            assertTrue(reader.entry!!.getString("html").contains("cat is an animal"))
+            val visibleText = AtomicReference("")
+            compose.waitUntil(90000) {
+                compose.runOnUiThread {
+                    compose.activity.window.decorView.allViews.filterIsInstance<WebView>().firstOrNull()
+                        ?.evaluateJavascript("document.body.innerText") { text -> visibleText.set(text) }
+                }
+                visibleText.get().contains("cat is an animal")
+            }
+            assertEquals(books[1], DictionaryService.call(root, "snapshot").getString("selected"))
+        } finally { root.deleteRecursively() }
+    }
+}

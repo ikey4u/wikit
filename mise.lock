@@ -13,15 +13,6 @@ url = "https://dl.google.com/android/repository/commandlinetools-linux-13114758_
 [tools.android-sdk."platforms.macos-arm64"]
 url = "https://dl.google.com/android/repository/commandlinetools-mac-13114758_latest.zip"
 
-[[tools."cargo:https://github.com/longbridge/nsh"]]
-version = "rev:e40afd54cd0ca18707bc94ec836bd4eb4b977a75"
-backend = "cargo:https://github.com/longbridge/nsh"
-specifiers = ["rev:e40afd54cd0ca18707bc94ec836bd4eb4b977a75"]
-
-[tools."cargo:https://github.com/longbridge/nsh".options]
-crate = "nsh-cli"
-locked = "true"
-
 [[tools.gh]]
 version = "2.83.2"
 backend = "aqua:cli/cli"

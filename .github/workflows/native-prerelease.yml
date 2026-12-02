@@ -18,13 +18,14 @@ jobs:
         with:
           version: 2026.10.4
           cache: true
+      - name: Install Linux desktop build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libvulkan1
       - uses: Swatinem/rust-cache@v2
       - name: Validate alpha versions
         run: mise run release:check
       - name: Test all workspace packages and native screens
         run: mise run test
-      - name: Check iOS source entry
-        run: mise exec -- nsh check client/ios
 
   build:
     name: Build ${{ matrix.platform }}
@@ -37,7 +38,7 @@ jobs:
             entry: desktop
           - platform: android-arm64
             os: ubuntu-24.04
-            entry: android
+            entry: mobile/android
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -47,6 +48,9 @@ jobs:
           version: 2026.10.4
           cache: true
           cache_save_post: true
+      - name: Install Linux desktop build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libvulkan1
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -59,11 +63,9 @@ jobs:
       - name: Install Android SDK and NDK with mise
         if: runner.os == 'Linux'
         run: mise run setup:android
-      - name: Check native bindings and interface
-        run: mise exec -- nsh check client/${{ matrix.entry }}
-      - name: Build matching Android host runtime
-        if: runner.os == 'Linux'
-        run: mise run build:android-runtime
+      - name: Check GPUI desktop
+        if: runner.os == 'macOS'
+        run: mise exec -- cargo check --locked -p wikit-desktop
       - name: Build and verify release packages
         run: mise exec -- python scripts/package-release.py ${{ matrix.platform }}
       - uses: actions/upload-artifact@v4

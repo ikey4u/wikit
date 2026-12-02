@@ -43,3 +43,9 @@ release
 # Generated native hosts and release packages
 **/.nsh/
 /artifacts/
+
+/client/mobile/vendor/
+/client/mobile/android/.gradle/
+/client/mobile/android/.kotlin/
+/client/mobile/android/local.properties
+/client/mobile/ios/Wikit.xcodeproj/

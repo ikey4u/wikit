@@ -2,7 +2,7 @@ use clap::Parser;
 use std::{net::SocketAddr, path::PathBuf};
 use wikit_server::{Catalog, router};
 
-/// Serve local Wikit or MDX dictionaries over HTTP.
+/// Serve Wikit, MDX, StarDict, DICT and XDXF dictionaries over HTTP.
 #[derive(Parser)]
 #[command(version, about)]
 struct Args {

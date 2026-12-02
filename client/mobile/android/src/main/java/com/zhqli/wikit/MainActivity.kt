@@ -1,0 +1,380 @@
+package com.zhqli.wikit
+
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import android.webkit.WebView
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.zebkit.ZebkitViewer
+import org.json.JSONObject
+import kotlinx.coroutines.delay
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        ZebkitViewer.initIcu(this, "zebkit/icudtl.dat")
+        setContent { Reader(viewModel()) }
+    }
+}
+
+@Composable
+private fun EntryView(entry: JSONObject, modifier: Modifier) {
+    val html = entry.getString("html")
+    val base = entry.getString("baseUrl")
+    key(html, base) {
+        AndroidView(modifier = modifier, factory = { context ->
+            WebView(context).apply {
+                // API 29's emulated GLES compositor can erase siblings when drawing a WebView.
+                if (Build.VERSION.SDK_INT == 29 && Build.HARDWARE in setOf("ranchu", "goldfish")) {
+                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                }
+                tag = ZebkitViewer(this)
+                loadDataWithBaseURL(base, html, "text/html", "UTF-8", null)
+            }
+        }, onRelease = { (it.tag as ZebkitViewer).destroy(); it.destroy() }, update = {})
+    }
+}
+
+@Composable
+private fun Choice(label: String, items: List<Pair<String, String>>, enabled: Boolean = true, choose: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { open = true }, enabled = enabled && items.isNotEmpty()) { Text(label) }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            items.forEach { (id, name) -> DropdownMenuItem(text = { Text(name) }, onClick = { open = false; choose(id) }) }
+        }
+    }
+}
+
+private val lightReaderColors = lightColorScheme(
+    primary = Color(0xff345741), onPrimary = Color.White,
+    secondaryContainer = Color(0xffdee5d6), onSecondaryContainer = Color(0xff345741),
+    background = Color(0xfffbfaf6), surface = Color(0xfffffefb), surfaceContainer = Color(0xfff1f2e9),
+    onSurface = Color(0xff252b27), onSurfaceVariant = Color(0xff626b62), outlineVariant = Color(0xffd8dacf),
+)
+private val darkReaderColors = darkColorScheme(
+    primary = Color(0xffafc9a7), onPrimary = Color(0xff143625),
+    secondaryContainer = Color(0xff334234), onSecondaryContainer = Color(0xffc9e4d2),
+    background = Color(0xff1c211e), surface = Color(0xff1c211e), surfaceContainer = Color(0xff2a322a),
+    onSurface = Color(0xffe8eadf), onSurfaceVariant = Color(0xffb1b9ad), outlineVariant = Color(0xff414b41),
+)
+
+private val pageTitle = mapOf("Search" to "查词", "Favorites" to "收藏", "History" to "历史",
+    "Library" to "词库", "Preview" to "词条预览", "Notes" to "笔记")
+
+@Composable
+private fun LookupField(query: String, update: (String) -> Unit, clear: () -> Unit,
+                        enabled: Boolean, submit: () -> Unit) {
+    val palette = MaterialTheme.colorScheme
+    val dark = palette.background == darkReaderColors.background
+    val focus = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    val shell = RoundedCornerShape(8.dp)
+    val edge = if (focused) palette.primary else if (dark) Color(0xff758274) else Color(0xffa8b3a7)
+    Row(Modifier.fillMaxWidth().height(54.dp).background(palette.surface, shell)
+        .border(if (focused) 2.dp else 1.dp, edge, shell)
+        .padding(start = 13.dp, end = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Default.Search, null, Modifier.size(18.dp), tint = palette.onSurfaceVariant)
+        Spacer(Modifier.width(10.dp))
+        BasicTextField(query, update, modifier = Modifier.weight(1f).focusRequester(focus)
+            .onFocusChanged { focused = it.isFocused }.semantics { contentDescription = "查词输入框" },
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.onSurface),
+            cursorBrush = SolidColor(palette.primary), singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { if (enabled) submit() }),
+            decorationBox = { field -> Box {
+                if (query.isEmpty()) Text("输入要查的词", color = palette.onSurfaceVariant)
+                field()
+            } })
+        if (query.isNotEmpty()) IconButton({ clear(); focus.requestFocus() }, Modifier.size(48.dp)) {
+            Text("×", fontSize = 22.sp, modifier = Modifier.semantics { contentDescription = "清除输入" })
+        }
+        Button(onClick = submit, enabled = enabled, modifier = Modifier.width(62.dp).height(48.dp)
+            .semantics { contentDescription = "Look up" }, shape = RoundedCornerShape(5.dp),
+            contentPadding = PaddingValues(0.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = if (dark) Color(0xffbdd6b6) else Color(0xff31563e),
+                contentColor = if (dark) Color(0xff17251d) else Color.White,
+                disabledContainerColor = palette.surfaceContainer, disabledContentColor = palette.onSurfaceVariant)) {
+            Text("查词", fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+private data class BookOption(val id: String, val name: String, val server: String?)
+
+@Composable
+private fun DictionaryMenu(books: List<BookOption>, selected: String, enabled: Boolean,
+                           choose: (String) -> Unit, add: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val current = books.firstOrNull { it.id == selected }
+    Box {
+        TextButton(onClick = { expanded = true }, enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 4.dp)) {
+            Icon(painterResource(R.drawable.ic_book), null, Modifier.size(19.dp))
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(when {
+                    current == null -> "选择词典"
+                    current.server == null -> "选择词典 · 本地"
+                    else -> "选择词典 · 在线"
+                }, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(current?.name ?: "选择…",
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            for (online in listOf(false, true)) {
+                val group = books.filter { (it.server != null) == online }
+                if (group.isEmpty()) continue
+                Text(if (online) "在线词典" else "本地词典", Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                group.forEach { book ->
+                    DropdownMenuItem(text = {
+                        Column {
+                            Text(book.name)
+                            book.server?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        }
+                    }, trailingIcon = {
+                        if (selected == book.id) Icon(Icons.Default.Check, "Selected")
+                    }, onClick = { expanded = false; if (selected != book.id) choose(book.id) })
+                }
+            }
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("添加词典…") }, onClick = { expanded = false; add() })
+        }
+    }
+}
+
+@Composable
+internal fun Reader(model: ReaderModel) {
+    val dark = when (model.snapshot.optString("appearance")) {
+        "dark" -> true
+        "light" -> false
+        else -> isSystemInDarkTheme()
+    }
+    val books = model.snapshot.rows("dictionaries").map {
+        BookOption(it.getString("id"), it.getString("name"), if (it.isNull("server")) null else it.getString("server"))
+    }
+    val ready = !model.busy
+    BackHandler(model.page != "Search" || model.entry != null) {
+        when (model.page) {
+            "Notes", "Preview" -> model.page = "Library"
+            "Search" -> model.clear()
+            else -> model.page = "Search"
+        }
+    }
+    MaterialTheme(colorScheme = if (dark) darkReaderColors else lightReaderColors) {
+        val view = LocalView.current
+        val surface = MaterialTheme.colorScheme.surface
+        SideEffect {
+            val window = (view.context as? android.app.Activity)?.window
+            if (window != null) {
+                window.statusBarColor = surface.toArgb()
+                window.navigationBarColor = surface.toArgb()
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+        }
+        Surface(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.safeDrawingPadding()) {
+                val wide = maxWidth >= 800.dp
+                val mainPages = listOf("Search", "Favorites", "History", "Library")
+                val icons = listOf(R.drawable.ic_lookup, R.drawable.ic_star, R.drawable.ic_clock, R.drawable.ic_book)
+                val destination = if (model.page in mainPages) model.page else "Library"
+                Column {
+                    Row(Modifier.weight(1f)) {
+                        if (wide) NavigationRail {
+                            mainPages.forEachIndexed { index, page ->
+                                NavigationRailItem(destination == page, { model.page = page },
+                                    icon = { Icon(painterResource(icons[index]), null, Modifier.size(22.dp)) }, label = { Text(pageTitle.getValue(page)) })
+                            }
+                        }
+                        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (model.page != "Search") Text(pageTitle.getValue(model.page), style = MaterialTheme.typography.headlineMedium)
+                            else Text("Wikit", Modifier.padding(top = 6.dp), fontFamily = FontFamily.Serif, fontSize = 25.sp)
+                            ReaderPage(model, ready, books)
+                        }
+                    }
+                    if (!wide) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    if (!wide) NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+                        mainPages.forEachIndexed { index, page ->
+                            NavigationBarItem(destination == page, { model.page = page },
+                                icon = { Icon(painterResource(icons[index]), null, Modifier.size(22.dp)) }, label = { Text(pageTitle.getValue(page)) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: List<BookOption>) {
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(model.entry) {
+        if (model.entry != null) {
+            focus.clearFocus()
+            keyboard?.hide()
+        }
+    }
+    val submit = {
+        if (ready && model.query.isNotBlank() && books.isNotEmpty()) {
+            keyboard?.hide()
+            focus.clearFocus(force = true)
+            model.search()
+        }
+    }
+    if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (model.message.isNotEmpty()) Text(model.message, color = MaterialTheme.colorScheme.primary)
+    when (model.page) {
+        "Search" -> {
+            val colors = MaterialTheme.colorScheme
+            if (books.isEmpty()) {
+                if (ready) Column(Modifier.fillMaxWidth().padding(top = 48.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("添加第一部词典", style = MaterialTheme.typography.headlineMedium)
+                    Text("可以导入设备上的词典，也可以连接提供查词服务的服务器。", color = colors.onSurfaceVariant)
+                    FilledTonalButton({ model.page = "Library" }) { Text("添加词典") }
+                }
+            } else {
+                val canSearch = ready && model.query.isNotBlank()
+                LookupField(model.query, {model.query = it}, {model.clear()}, canSearch, submit)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { DictionaryMenu(books, model.selected, ready, model::choose) { model.page = "Library" } }
+                    if (model.entry != null && (model.position > 0 || model.canAdvance)) {
+                        IconButton({ model.browse(model.position - 1) }, enabled = ready && model.position > 0) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous word")
+                        }
+                        IconButton({ model.browse(model.position + 1) }, enabled = ready && model.canAdvance) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next word")
+                        }
+                    }
+                    model.entry?.takeIf { it.getInt("count") > 0 }?.let { entry ->
+                        val word = entry.getString("word")
+                        val book = entry.getString("dictionary")
+                        val saved = model.snapshot.rows("favorites").any { it.optString("word") == word && it.optString("dictionary") == book }
+                        IconButton({ model.mutate("favorite", "dictionary" to book, "word" to word) }, enabled = ready) {
+                            if (saved) Icon(Icons.Default.Star, "Unfavorite", tint = colors.primary)
+                            else Icon(painterResource(R.drawable.ic_star), "Favorite")
+                        }
+                    }
+                }
+                HorizontalDivider(color = colors.outlineVariant)
+            }
+            model.entry?.let { entry ->
+                if (entry.getInt("count") == 0) Text("没有找到词条")
+                else EntryView(entry, Modifier.fillMaxWidth().weight(1f))
+            }
+        }
+        "Library" -> Library(model, ready)
+        "Notes" -> {
+            OutlinedTextField(model.notes, { model.notes = it }, Modifier.fillMaxWidth().weight(1f), label = { Text("Notes") })
+            Button({ model.mutate("saveNotes", "notes" to model.notes) }, enabled = ready) { Text("保存笔记") }
+        }
+        "Preview" -> {
+            var path by rememberSaveable { mutableStateOf("") }
+            var live by rememberSaveable { mutableStateOf(false) }
+            OutlinedTextField(path, { path = it }, label = { Text("HTML file or folder") })
+            Row {
+                Button({ model.openPreview(path) }, enabled = ready && path.isNotBlank()) { Text("刷新预览") }
+                TextButton({ live = !live }, enabled = path.isNotBlank()) { Text(if (live) "Stop live preview" else "Live preview") }
+            }
+            LaunchedEffect(live, path) { while (live && path.isNotBlank()) { delay(1500); if (!model.busy) model.openPreview(path) } }
+            model.preview?.let { EntryView(it, Modifier.fillMaxWidth().weight(1f)) }
+        }
+        else -> {
+            val rows = model.snapshot.rows(model.page.lowercase())
+            var confirm by remember { mutableStateOf(false) }
+            if (model.page == "History" && rows.isNotEmpty()) TextButton({ confirm = true }, enabled = ready) { Text("清空历史") }
+            if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清空历史记录？") },
+                confirmButton = { TextButton({ confirm = false; model.mutate("clearHistory") }) { Text("Clear") } },
+                dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
+            if (rows.isEmpty()) Text("No " + model.page.lowercase() + " yet")
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                rows.forEach { row -> TextButton({ model.search(row.getString("dictionary"), row.getString("word")) }, enabled = ready) { Text(row.getString("word")) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Library(model: ReaderModel, ready: Boolean) {
+    var source by rememberSaveable { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files ->
+        if (files.isNotEmpty()) model.importFiles(files)
+    }
+    var removal by remember { mutableStateOf<Int?>(null) }
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button({ picker.launch(arrayOf("*/*")) }, enabled = ready) { Text("导入本地文件") }
+        Text("选择词典主文件、MDD 和外挂音频。")
+        OutlinedTextField(source, { source = it }, label = { Text("词典文件网址或服务器地址") })
+        Row {
+            TextButton({ model.mutate("import", "source" to source.trim()) }, enabled = ready && source.isNotBlank()) { Text("从网址下载") }
+            TextButton({ model.mutate("addSource", "source" to source.trim()) }, enabled = ready && source.isNotBlank()) { Text("连接在线词典") }
+        }
+        val sources = model.snapshot.optJSONArray("sources")
+        repeat(sources?.length() ?: 0) { index ->
+            Text(sources!!.getString(index))
+            TextButton({ removal = index }, enabled = ready) { Text("移除来源") }
+        }
+        removal?.let { index -> AlertDialog(onDismissRequest = { removal = null }, title = { Text("Remove this source?") },
+            confirmButton = { TextButton({ removal = null; model.mutate("removeSource", "index" to index) }) { Text("Remove") } },
+            dismissButton = { TextButton({ removal = null }) { Text("取消") } }) }
+        TextButton({ model.page = "Notes" }) { Text("Notes") }
+        TextButton({ model.page = "Preview" }) { Text("Preview") }
+        Choice("外观", listOf("system", "light", "dark").map { it to it }, ready) { model.mutate("appearance", "appearance" to it) }
+    }
+}

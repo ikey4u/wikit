@@ -2,8 +2,8 @@
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
-    http::{StatusCode, header},
-    response::IntoResponse,
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
     routing::get,
 };
 use serde::Deserialize;
@@ -137,7 +137,8 @@ async fn base(
 async fn asset(
     State(catalog): State<Catalog>,
     Path((id, relative)): Path<(String, String)>,
-) -> Result<impl IntoResponse, ApiError> {
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let dictionary = catalog.find(&id)?;
     let relative = PathBuf::from(relative);
     if relative
@@ -145,6 +146,19 @@ async fn asset(
         .any(|c| !matches!(c, Component::Normal(s) if !s.to_string_lossy().starts_with('.')))
     {
         return Err((StatusCode::NOT_FOUND, "Asset not found".into()));
+    }
+    if let Some(mime) = relative.to_str().and_then(wikit_base::audio::mime) {
+        let key = relative.to_string_lossy().into_owned();
+        let data = tokio::task::spawn_blocking(move || dictionary.audio(&key))
+            .await
+            .map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Audio read failed".into(),
+                )
+            })?
+            .ok_or((StatusCode::NOT_FOUND, "Audio not found".into()))?;
+        return Ok(audio_response(data, mime, &headers));
     }
     let root = dictionary.path().parent().unwrap().to_path_buf();
     let resolved = tokio::fs::canonicalize(root.join(relative))
@@ -178,5 +192,45 @@ async fn asset(
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into()),
         ],
         bytes,
-    ))
+    )
+        .into_response())
+}
+
+fn audio_response(data: Arc<[u8]>, mime: &str, headers: &HeaderMap) -> Response {
+    let size = data.len();
+    let mut builder = Response::builder()
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    let bytes = axum::body::Bytes::from_owner(data);
+    let body = if let Some(range) = headers.get(header::RANGE) {
+        let ranges = range
+            .to_str()
+            .ok()
+            .and_then(|text| http_range_header::parse_range_header(text).ok())
+            .and_then(|r| r.validate(size as u64).ok());
+        match ranges.as_deref() {
+            Some([one]) if size > 0 => {
+                builder = builder.status(StatusCode::PARTIAL_CONTENT).header(
+                    header::CONTENT_RANGE,
+                    format!("bytes {}-{}/{size}", one.start(), one.end()),
+                );
+                bytes.slice(*one.start() as usize..=*one.end() as usize)
+            }
+            Some(multiple) if multiple.len() > 1 => bytes,
+            _ => {
+                return builder
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{size}"))
+                    .body(axum::body::Body::empty())
+                    .unwrap();
+            }
+        }
+    } else {
+        bytes
+    };
+    builder
+        .header(header::CONTENT_LENGTH, body.len())
+        .body(axum::body::Body::from(body))
+        .unwrap()
 }

@@ -21,9 +21,9 @@ def run(*args):
 
 
 if platform == "android-arm64":
-    run("nsh", "package", "client/android", "--target", "android", "--abi", "arm64-v8a", "--out", output)
+    run("scripts/wikit.sh", "package", "android", "-PwikitAbi=arm64-v8a")
     apk = artifacts / f"wikit-{tag}-android-arm64.apk"
-    shutil.copy2(output / "Wikit.apk", apk)
+    shutil.copy2(next((ROOT / "client/mobile/android/build/outputs/apk/debug").glob("*.apk")), apk)
     build_tools = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.1"
     run(build_tools / "apksigner", "verify", "--verbose", apk)
     run(build_tools / "aapt", "dump", "badging", apk)
@@ -32,8 +32,9 @@ elif platform == "macos-arm64":
     import platform as system
     if system.machine() != "arm64":
         raise SystemExit("The macOS build requires an Apple Silicon runner")
-    run("nsh", "package", "client/desktop", "--target", "macos", "--out", output)
-    run("codesign", "--verify", "--deep", "--strict", output / "Wikit.app")
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from importlib import import_module
+    import_module("package-macos").package(output)
     run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", output / "Wikit.app", artifacts / f"wikit-{tag}-macos-arm64.zip")
     tools_platform = "macos-arm64"
 else:

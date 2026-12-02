@@ -1,0 +1,24 @@
+import SwiftUI
+import UIKit
+
+enum FolioColors {
+  static let canvas = adaptive(0xfbfaf6, 0x1c211e)
+  static let paper = adaptive(0xfffefb, 0x252d27)
+  static let rail = adaptive(0xf0f1e9, 0x171c19)
+  static let ink = adaptive(0x252b27, 0xe8eadf)
+  static let dim = adaptive(0x626b62, 0xb1b9ad)
+  static let edge = adaptive(0xa8b3a7, 0x758274)
+  static let accent = adaptive(0x345741, 0xafc9a7)
+  static let button = adaptive(0x31563e, 0xbdd6b6)
+  static let buttonInk = adaptive(0xfffefb, 0x17251d)
+  static let tint = adaptive(0xf1f2e9, 0x2a322a)
+
+  private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+    Color(UIColor { traits in
+      let rgb = traits.userInterfaceStyle == .dark ? dark : light
+      return UIColor(red: CGFloat((rgb >> 16) & 255) / 255,
+                     green: CGFloat((rgb >> 8) & 255) / 255,
+                     blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    })
+  }
+}

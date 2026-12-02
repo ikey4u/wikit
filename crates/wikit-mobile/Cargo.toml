@@ -1,0 +1,17 @@
+[package]
+name = "wikit-mobile"
+description = "Native Android and iOS bindings for the Wikit client service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+wikit-client = { path = "../wikit-client" }
+serde_json.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"

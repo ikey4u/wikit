@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Check the single alpha version source and publish its Git tag."""
 import argparse
-import json
 import re
 import subprocess
 import tomllib
@@ -20,10 +19,10 @@ def check(tag=None):
         raise ValueError("Expected a SemVer alpha version: 0.6.0-alpha.N")
     if tag is not None and tag != f"v{current}":
         raise ValueError(f"Release tag must be v{current}, got {tag}")
-    for platform in ("ios", "android"):
-        config = json.loads((ROOT / "client" / platform / "nsh.json").read_text())
-        if config["version"] != current:
-            raise ValueError(f"{platform} version differs from workspace version")
+    android = (ROOT / "client/mobile/android/build.gradle.kts").read_text()
+    ios = (ROOT / "client/mobile/ios/project.yml").read_text()
+    if f'versionName = "{current}"' not in android or f'MARKETING_VERSION: {current.split("-")[0]}' not in ios:
+        raise ValueError("Mobile version differs from workspace version")
     workspace = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]
     for name in ("wikit-base", "wikit-proto"):
         if workspace["dependencies"][name]["version"] != current:

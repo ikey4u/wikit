@@ -7,13 +7,13 @@ Wikit 0.6.0 is now managed as a SemVer alpha release. This release reorganizes t
 - Ordered multi-file CSS and JavaScript support: single filenames, comma-separated lists and TOML arrays. Missing resources now produce actionable errors.
 - A standalone `wikit-server` with compatible dictionary endpoints and per-dictionary media resources.
 - A UTF-8 `wikit-tui` for interactive terminals and SSH, plus one-shot text/JSON output for Vim, Emacs and pipes.
-- A compact, expandable native desktop sidebar, searchable dictionary selection, search shortcut, and backward/forward reading inspired by the Electron design on `next`.
+- A Rust GPUI Kit desktop interface with zebkit rendering dictionary HTML, and native SwiftUI and Compose interfaces with zebkit Viewer.
 - MDX writing/reading fixes and aligned UTF-16 key parsing, covered by round-trip tests.
 
 ## Downloads
 
-- **Android ARM64:** Android 9+, `.apk`.
-- **macOS Apple Silicon:** macOS 14+, native app `.zip`.
+- **Android ARM64:** Android 10+, `.apk`.
+- **macOS Apple Silicon:** macOS 15+, native app `.zip`.
 - **Linux x64 and macOS ARM64 tools:** `.tar.gz` containing `wikit`, `wikit-server`, `wikit-tui` and usage guides.
 - **SHA256SUMS.txt:** SHA-256 hashes for all four download packages.
 
@@ -24,9 +24,9 @@ Example: `wikit-server -d dictionary.wikit`, then `wikit-tui --server http://127
 - Development tools are installed with `mise install`. Use the root Cargo workspace and scripts directory. The old root Android/Tauri implementations and Rocket.toml have been removed.
 - Use `wikit-server` instead of `wikit server --start`. Existing native app identity and client data format are preserved.
 - Previous `-test` tags remain historical; new releases use `0.6.0-alpha.N`.
-- Android uses a CI-generated test signing key. Earlier test installations may need removal if Android reports a signature mismatch; uninstalling removes app-local data. macOS is ad-hoc signed and not notarized; installation may require allowing it in Privacy & Security.
-- iOS source checks are included, but an iOS installation package is not distributed.
-- Mobile system file picking remains unavailable. Standalone dictionary imports do not copy adjacent external media directories.
+- Android uses a CI-generated test signing key. Earlier test installations may need removal if Android reports a signature mismatch; uninstalling removes app-local data. The GPUI desktop bundles the zebkit engine. macOS is ad-hoc signed and not notarized; installation may require allowing it in Privacy & Security.
+- iOS simulator tests are configured, but an iOS installation package is not distributed.
+- Mobile can import a dictionary with the system file picker. Standalone dictionary imports do not copy adjacent external media directories.
 - TUI converts HTML to terminal text; browser scripts, images and audio are not executed. Raw MDX reading does not automatically import MDD assets or companion styles.
 - Library packages are usable from the repository; this release does not publish them to crates.io.
 

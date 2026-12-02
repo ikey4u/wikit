@@ -1,0 +1,68 @@
+name: Wikit
+options:
+  deploymentTarget:
+    iOS: "15.0"
+packages:
+  Zebkit:
+    path: ../vendor/zebkit-0.7.1-ios
+targets:
+  Wikit:
+    type: application
+    platform: iOS
+    sources: [Wikit]
+    dependencies:
+      - package: Zebkit
+        product: ZebkitViewer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zhqli.wikit
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_FILE: Wikit-Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to your dictionary server.
+        MARKETING_VERSION: 0.6.0
+        CURRENT_PROJECT_VERSION: 20261130
+        SWIFT_VERSION: 5.0
+        SWIFT_OBJC_BRIDGING_HEADER: Wikit/Dictionary.h
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        'RUST_TRIPLE[sdk=iphoneos*]': aarch64-apple-ios
+        'RUST_TRIPLE[sdk=iphonesimulator*]': aarch64-apple-ios-sim
+        OTHER_LDFLAGS: '$(inherited) "$(SRCROOT)/../../../target/$(RUST_TRIPLE)/release/libwikit_mobile.a" -framework Security -framework SystemConfiguration -lz -lc++'
+    preBuildScripts:
+      - name: Build Rust dictionary service
+        script: '"$SRCROOT/../../../scripts/mobile-rust.sh" ios'
+        basedOnDependencyAnalysis: false
+  WikitTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+      - path: ../fixtures
+        buildPhase: resources
+    dependencies:
+      - target: Wikit
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.zhqli.wikit.tests
+  WikitUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Wikit
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.zhqli.wikit.uitests
+schemes:
+  Wikit:
+    build:
+      targets:
+        Wikit: all
+    test:
+      environmentVariables:
+        WIKIT_TEST_DOWNLOAD: $(WIKIT_TEST_DOWNLOAD)
+        WIKIT_TEST_SERVER: $(WIKIT_TEST_SERVER)
+      targets: [WikitTests, WikitUITests]

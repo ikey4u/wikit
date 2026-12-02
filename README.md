@@ -1,9 +1,9 @@
-<p align="center"><img src="client/nsh/icon.png" width="96" alt="Wikit" /></p>
+<p align="center"><img src="client/assets/icon.png" width="96" alt="Wikit" /></p>
 
 # Wikit
 
 A dictionary toolkit for reading, building and serving dictionaries. Wikit combines
-native macOS/iOS/Android clients, a UTF-8 terminal client, an HTTP server and reusable
+GPUI desktop, SwiftUI iOS and Jetpack Compose Android clients, a UTF-8 terminal client, an HTTP server and reusable
 Rust libraries in one Cargo workspace.
 
 Wikit 0.6.0 is an **alpha**. Releases follow SemVer (`0.6.0-alpha.1`,
@@ -22,7 +22,7 @@ mise run test
 mise run check:native
 ```
 
-`mise.toml` pins Rust, Python, Java, Android SDK tools, GitHub CLI and the exact NSH CLI revision.
+`mise.toml` pins Rust, Python, Java, Android SDK tools and GitHub CLI.
 `mise.lock` records downloadable tool metadata for Linux x64 and macOS ARM64.
 Run tasks through mise, or prefix individual commands with `mise exec --`.
 Platform SDKs still require their platform: macOS/iOS builds need Xcode on a Mac;
@@ -47,7 +47,7 @@ mise run server -- --dictionary dictionary.wikit --listen 127.0.0.1:8888
 # Query that server from a terminal
 mise run tui -- --server http://127.0.0.1:8888 hello
 
-# Native desktop on macOS
+# GPUI desktop with zebkit on macOS, Windows or Linux
 mise run desktop
 ```
 
@@ -59,19 +59,19 @@ Native apps can connect to the server's base URL in Library. See the
 
 | Directory | Purpose |
 | --- | --- |
-| `crates/wikit-base` | MDX/Wikit parsing, reusable index and lookup API |
+| `crates/wikit-base` | [Wikit, MDX, StarDict, DICT and XDXF readers](docs/dictionary-formats.md), reusable lookup API |
 | `crates/wikit-proto` | Shared serializable protocol types |
-| `crates/wikit-client` | Native bridge and persisted client business logic |
-| `client/nsh` | Shared NSH native interface and assets |
-| `client/desktop`, `client/ios`, `client/android` | Native platform entries |
+| `crates/wikit-client` | Framework-independent client service and persisted state |
+| `crates/wikit-mobile` | JNI and C bindings for the shared client service |
+| `client/desktop` | Rust GPUI Kit desktop with zebkit HTML rendering |
+| `client/mobile/ios`, `client/mobile/android` | SwiftUI and Jetpack Compose applications with zebkit Viewer |
+| `client/assets` | Shared application icons |
 | `client/tui` | Interactive and one-shot terminal dictionary |
 | `server` | Standalone HTTP service |
 | `tools/cli` | Dictionary creation and conversion CLI |
 | `scripts` | All project maintenance/build/release scripts |
-| `patches` | Patches for pinned third-party dependencies |
 
-The root `Cargo.toml` and `Cargo.lock` manage every Rust package. NSH-generated
-`.nsh` build projects and `target` directories are disposable and ignored.
+The root `Cargo.toml` and `Cargo.lock` manage every Rust package. Generated native build products and `target` directories are disposable and ignored.
 The old root Android and Tauri implementations have been removed; Git history
 retains them. `wikit server --start` is replaced by the dedicated `wikit-server`.
 
@@ -88,7 +88,7 @@ let entries = dictionary.lookup("hello")?;
 
 ## Release
 
-Update the workspace version, internal dependency versions and all three NSH app
+Update the workspace version, internal dependency versions and both mobile app
 versions together. Increase app build numbers for installable updates. Then run
 `mise run release:check`, commit the verified changes, push the branch, and run
 `mise run release:publish`. It creates an immutable SemVer alpha tag; GitHub Actions

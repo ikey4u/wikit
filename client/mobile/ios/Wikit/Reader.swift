@@ -1,0 +1,108 @@
+import SwiftUI
+
+private struct Acknowledgment: Decodable {}
+enum Page: String, CaseIterable {
+  case search = "查词"
+  case favorites = "收藏"
+  case history = "历史"
+  case notes = "笔记"
+  case library = "词库"
+  case preview = "预览"
+}
+
+@MainActor
+final class Reader: ObservableObject {
+  @Published var catalog = Catalog()
+  @Published var page = Page.search
+  @Published var query = ""
+  @Published var selected = ""
+  @Published var entry: Document?
+  @Published var preview: Document?
+  @Published var notes = ""
+  @Published var message = ""
+  @Published var busy = false
+  private let service: DictionaryService
+  private var trail: [Document] = []
+  @Published private(set) var position = -1
+  var canAdvance: Bool { position + 1 < trail.count }
+
+  init(root: URL? = nil) {
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[
+      0]
+    #if DEBUG
+      // UI tests relaunch the same isolated library while exercising the system controls.
+      if root == nil, let value = ProcessInfo.processInfo.environment["WIKIT_UI_TEST_LIBRARY"],
+        let id = UUID(uuidString: value)
+      {
+        service = DictionaryService(root: FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString))
+        return
+      }
+    #endif
+    service = DictionaryService(root: root ?? support.appendingPathComponent("nsh/com.zhqli.wikit"))
+  }
+
+  func run(_ block: @escaping () async throws -> Void) {
+    guard !busy else { return }
+    busy = true
+    message = ""
+    Task {
+      defer { busy = false }
+      do { try await block() } catch { message = error.localizedDescription }
+    }
+  }
+
+  private func call<T: Decodable>(_ action: String, _ args: [String: Any] = [:], as type: T.Type)
+    async throws -> T
+  {
+    let service = self.service
+    return try await Task.detached { try service.request(action, args, as: type) }.value
+  }
+  func refresh() async throws {
+    catalog = try await call("snapshot", as: Catalog.self)
+    selected =
+      catalog.dictionaries.contains { $0.id == catalog.selected }
+      ? catalog.selected : catalog.dictionaries.first?.id ?? ""
+    if let book = entry?.dictionary, !catalog.dictionaries.contains(where: { $0.id == book }) {
+      entry = nil
+    }
+    message = catalog.errors.joined(separator: "\n")
+  }
+  func start() {
+    run {
+      try await self.refresh()
+      self.notes = self.catalog.notes
+    }
+  }
+  func lookup(_ dictionary: String, _ word: String) async throws {
+    let next = try await call(
+      "lookup", ["dictionary": dictionary, "word": word], as: Document.self)
+    trail = Array((Array(trail.prefix(position + 1)) + [next]).suffix(50))
+    browse(trail.count - 1)
+    try await refresh()
+  }
+  func browse(_ index: Int) {
+    guard trail.indices.contains(index) else { return }
+    position = index
+    entry = trail[index]
+    query = entry?.word ?? ""
+    selected = entry?.dictionary ?? ""
+    page = .search
+  }
+  func choose(_ id: String) {
+    run {
+      let word = self.entry == nil ? "" : self.query.trimmingCharacters(in: .whitespacesAndNewlines)
+      _ = try await self.call("select", ["dictionary": id], as: Acknowledgment.self)
+      self.selected = id
+      self.entry = nil
+      if !word.isEmpty { try await self.lookup(id, word) }
+    }
+  }
+  func mutate(_ action: String, _ args: [String: Any] = [:]) async throws {
+    _ = try await call(action, args, as: Acknowledgment.self)
+    try await refresh()
+    if action == "saveNotes" { message = "Notes saved" }
+  }
+  func openPreview(_ path: String) async throws {
+    preview = try await call("preview", ["path": path], as: Document.self)
+  }
+}
