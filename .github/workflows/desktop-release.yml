@@ -31,6 +31,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libvulkan1 xvfb xauth
+      - name: Permit Chromium user namespaces for the extracted Linux test app
+        if: runner.os == 'Linux'
+        run: |
+          sudo apparmor_parser -r <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile wikit-release-test /tmp/tmp*/unpacked/Wikit/wikit-desktop flags=(unconfined) {
+            userns,
+          }
+          PROFILE
       - name: Build and verify extracted desktop bundle
         env:
           CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ runner.os == 'Windows' && '1' || '3' }}

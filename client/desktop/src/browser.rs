@@ -83,8 +83,14 @@ impl Browser {
             }
             None => own,
         };
-        let view =
-            zebkit::View::new_with_options(None, r#"{"show":false}"#).map_err(|e| e.to_string())?;
+        // A Win32 child HWND can become visible while its Chromium widget is
+        // still hidden. Initialize its compositor before reparenting the view.
+        let options = if cfg!(target_os = "windows") {
+            r#"{"show":true}"#
+        } else {
+            r#"{"show":false}"#
+        };
+        let view = zebkit::View::new_with_options(None, options).map_err(|e| e.to_string())?;
         view.attach_native(parent, 0, 0, 1, 1)
             .map_err(|e| e.to_string())?;
         view.set_visible(false);

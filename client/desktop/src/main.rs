@@ -104,6 +104,13 @@ fn run() -> Result<(), String> {
                 view
             })
             .expect("open Wikit's window");
+            #[cfg(target_os = "windows")]
+            cx.on_app_quit(|cx| {
+                drop(cx.remove_global::<Engine>().0);
+                async {}
+            })
+            .detach();
+            #[cfg(not(target_os = "windows"))]
             cx.on_app_quit(move |cx| {
                 if let Some(root) = &root {
                     let _ = root.update(cx, |view, _| view.close());
@@ -126,6 +133,10 @@ fn run() -> Result<(), String> {
             }
             cx.activate(true);
         });
+    // On Win32, closing Chromium windows dispatches native messages. Let GPUI
+    // finish its borrowed shutdown callback before those messages can re-enter it.
+    #[cfg(target_os = "windows")]
+    zebkit::shutdown();
     Ok(())
 }
 

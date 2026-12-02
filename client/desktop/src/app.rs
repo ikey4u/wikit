@@ -681,9 +681,9 @@ impl Wikit {
         };
         let view = self.browser.view.clone();
         cx.spawn_in(window, async move |this, cx| {
-            // AppKit pauses display-link callbacks while a window is occluded.
+            // Native display callbacks can pause while a window is occluded.
             // Lay out the actual elements before asking Chromium for their pixels.
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             if let Err(error) = cx.update(|window, cx| window.draw(cx).clear(cx)) {
                 eprintln!("Desktop smoke layout failed: {error}");
                 std::process::exit(1);
