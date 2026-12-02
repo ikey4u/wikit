@@ -34,10 +34,28 @@ def verify(bundle, system):
         raise RuntimeError("Packaged executable failed version check")
 
 
+def verify_lookup(bundle, system, directory, screenshot):
+    state = directory / "lookup-state"
+    state.mkdir()
+    (state / "client.json").write_text('{"sources":[],"appearance":"system"}')
+    executable = {"Darwin": "Contents/MacOS/wikit-desktop", "Windows": "wikit-desktop.exe",
+                  "Linux": "wikit-desktop"}[system]
+    fixture = ROOT / "client/desktop/tests/fixtures/lookup/smoke.wikit"
+    screenshot = screenshot.resolve()
+    screenshot.parent.mkdir(parents=True, exist_ok=True)
+    command = [bundle / executable, "--data-dir", state, "--dictionary", fixture,
+               "--word", "hello", "--smoke-test", screenshot]
+    if system == "Linux" and not os.environ.get("DISPLAY"):
+        command = ["xvfb-run", "-a", "-s", "-screen 0 1280x900x24", *command]
+    subprocess.run(command, check=True, timeout=90)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--lookup-screenshot", type=Path,
+                        help="verify the extracted app renders a dictionary and write the page PNG")
     args = parser.parse_args()
     import re
     if not re.fullmatch(r"desktop-v[0-9A-Za-z.-]+", args.tag):
@@ -69,6 +87,8 @@ def main():
             with zipfile.ZipFile(archive) as zipped:
                 zipped.extractall(restored)
         verify(restored/bundle.name,system)
+        if args.lookup_screenshot:
+            verify_lookup(restored / bundle.name, system, stage, args.lookup_screenshot)
     with archive.open("rb") as stream:
         digest=hashlib.file_digest(stream,"sha256").hexdigest()
     print(f"{digest}  {archive.name}")
