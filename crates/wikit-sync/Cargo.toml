@@ -1,0 +1,16 @@
+[package]
+name = "wikit-sync"
+description = "Self-hosted Wikit device synchronization, conflict recovery and portable snapshots"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+[dependencies]
+axum = "0.8"
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rusqlite = { version = "0.27", features = ["bundled"] }
+uuid = { version = "1", features = ["v4"] }
+sha2 = "0.10"
+hex = "0.4"

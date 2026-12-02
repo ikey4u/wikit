@@ -10186,6 +10186,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "wikit-sync"
+version = "0.6.0-alpha.1"
+dependencies = [
+ "axum 0.8.9",
+ "hex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "wikit-tui"
 version = "0.6.0-alpha.1"
 dependencies = [
