@@ -45,6 +45,7 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
     var openedNoteId by mutableStateOf<Int?>(null); private set
     private var noteEntry: JSONObject? = null
     private var noteReturn = "Notes"
+    private var readingReturn = "Library"
     val wordNote: JSONObject? get() = snapshot.rows("wordNotes").firstOrNull { it.getInt("id") == openedNoteId }
     var selected by mutableStateOf(""); private set
     var busy by mutableStateOf(false); private set
@@ -137,10 +138,24 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
         applySnapshot(call("snapshot"))
         showNote(note.getInt("id"))
     }
+    fun editReadingPreferences() {
+        readingReturn = if (page == "Settings") page else "Library"
+        page = "ReadingPreferences"
+    }
+    fun closeReadingPreferences() { page = readingReturn }
     fun saveReadingPreferences(preferences: JSONObject) = perform {
         call("saveReadingPreferences", "preferences" to preferences)
         applySnapshot(call("snapshot"))
-        page = "Library"
+        closeReadingPreferences()
+    }
+    fun previewNightEntry() = perform {
+        call("appearance", "appearance" to "dark")
+        applySnapshot(call("snapshot"))
+        if ((entry?.optInt("count") ?: 0) == 0) {
+            val recent = snapshot.rows("history").firstOrNull()
+            if (recent != null) lookup(recent.getString("dictionary"), recent.getString("word"))
+        }
+        page = "Search"
     }
     fun openPreview(path: String) = perform { preview = call("preview", "path" to path) }
     fun importFiles(uris: List<Uri>) = perform {

@@ -115,7 +115,7 @@ private val darkReaderColors = darkColorScheme(
 private val pageTitle = mapOf("Search" to "查词", "Favorites" to "收藏", "History" to "历史",
     "Library" to "词库", "Preview" to "词条预览", "Notes" to "笔记",
     "NoteDetail" to "词条笔记", "NoteEditor" to "编辑笔记", "LegacyNotes" to "旧版笔记",
-    "ReadingPreferences" to "阅读偏好")
+    "ReadingPreferences" to "阅读偏好", "Settings" to "设置总览", "Appearance" to "外观", "About" to "关于与版本")
 
 @Composable
 private fun LookupField(query: String, update: (String) -> Unit, clear: () -> Unit,
@@ -241,7 +241,9 @@ internal fun Reader(model: ReaderModel) {
         when (model.page) {
             "NoteEditor" -> model.cancelNote()
             "NoteDetail", "LegacyNotes" -> model.page = "Notes"
-            "Notes", "Preview", "ReadingPreferences" -> model.page = "Library"
+            "Notes", "Preview", "Settings" -> model.page = "Library"
+            "Appearance", "About" -> model.page = "Settings"
+            "ReadingPreferences" -> model.closeReadingPreferences()
             "Search" -> model.clear()
             else -> model.page = "Search"
         }
@@ -276,7 +278,7 @@ internal fun Reader(model: ReaderModel) {
                         }
                         Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (model.page != "Search") Text(pageTitle.getValue(model.page), style = MaterialTheme.typography.headlineMedium)
-                            else ReaderHeader { model.page = it }
+                            else ReaderHeader { if (it == "ReadingPreferences") model.editReadingPreferences() else model.page = it }
                             ReaderPage(model, ready, books)
                         }
                     }
@@ -317,8 +319,8 @@ private fun ReaderHeader(navigate: (String) -> Unit) {
                 Text("⋯", fontSize = 24.sp, modifier = Modifier.semantics { contentDescription = "更多工具" })
             }
             DropdownMenu(expanded = showingTools, onDismissRequest = { showingTools = false }) {
-                listOf("Notes", "Preview", "ReadingPreferences", "Library").forEach { destination ->
-                    DropdownMenuItem(text = { Text(pageTitle.getValue(destination)) }, onClick = {
+                listOf("Notes", "Preview", "ReadingPreferences", "Library", "Settings").forEach { destination ->
+                    DropdownMenuItem(text = { Text(if (destination == "Settings") "设置" else pageTitle.getValue(destination)) }, onClick = {
                         showingTools = false
                         navigate(destination)
                     })
@@ -392,6 +394,7 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
         }
         "Library" -> Library(model, ready)
         "Notes", "NoteDetail", "NoteEditor", "LegacyNotes", "ReadingPreferences" -> FolioReadingPages(model)
+        "Settings", "Appearance", "About" -> FolioSettingsPages(model)
         "Preview" -> {
             var path by rememberSaveable { mutableStateOf("") }
             var live by rememberSaveable { mutableStateOf(false) }
@@ -445,7 +448,8 @@ private fun Library(model: ReaderModel, ready: Boolean) {
             dismissButton = { TextButton({ removal = null }) { Text("取消") } }) }
         TextButton({ model.page = "Notes" }) { Text("笔记") }
         TextButton({ model.page = "Preview" }) { Text("预览") }
-        TextButton({ model.page = "ReadingPreferences" }) { Text("阅读偏好") }
+        TextButton(model::editReadingPreferences) { Text("阅读偏好") }
+        TextButton({ model.page = "Settings" }) { Text("设置") }
         Choice("外观", listOf("system", "light", "dark").map { it to it }, ready) { model.mutate("appearance", "appearance" to it) }
     }
 }

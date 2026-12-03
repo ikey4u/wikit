@@ -108,7 +108,7 @@ private fun ReadingPreferencesPage(model: ReaderModel) {
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton({ model.page = "Library" }) { Text("取消") }
+            TextButton(model::closeReadingPreferences) { Text("取消") }
             Button({
                 model.saveReadingPreferences(JSONObject().put("fontSize", fontSize)
                     .put("lineSpacing", lineSpacing).put("preserveDictionaryStyle", preserveStyle)

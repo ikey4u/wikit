@@ -191,6 +191,17 @@ class LookupTest {
             compose.onNodeWithText("保留记录").performClick()
             compose.onNodeWithText("清空历史").assertIsDisplayed()
             assertTrue(DictionaryService.call(root, "snapshot").rows("history").isNotEmpty())
+            compose.onNodeWithText("查词").performClick()
+            compose.onNodeWithContentDescription("更多工具").performClick()
+            compose.onNodeWithText("设置").performClick()
+            compose.onNodeWithText("设置总览").assertIsDisplayed()
+            compose.onNodeWithText("关于 Wikit").performClick()
+            compose.onNodeWithText("MIT").assertIsDisplayed()
+            compose.onNodeWithText("返回设置").performClick()
+            compose.onNodeWithText("外观与主题").performClick()
+            compose.onNodeWithText("预览夜间词条").performClick()
+            compose.waitUntil(10000) { !reader.busy && reader.page == "Search" }
+            assertEquals("dark", DictionaryService.call(root, "snapshot").getString("appearance"))
         } finally { root.deleteRecursively() }
     }
 }
