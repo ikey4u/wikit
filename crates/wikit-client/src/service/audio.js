@@ -7,16 +7,18 @@
     if (!message) {
       message = document.createElement("p");
       message.setAttribute("role", "status");
-      document.body.append(message);
+      message.className = "wikit-pronunciation-error";
+      document.body.prepend(message);
     }
-    message.textContent = "This pronunciation could not be played.";
+    message.hidden = false;
+    message.textContent = "发音无法播放。请在词库中检查配套的 MDD 或音频文件。";
   }
   player.addEventListener("error", failed);
   document.addEventListener("click", event => {
     const link = event.target.closest && event.target.closest("a[data-wikit-audio]");
     if (!link) return;
     event.preventDefault();
-    if (message) message.textContent = "";
+    if (message) message.hidden = true;
     player.pause();
     player.src = link.href;
     if (!player.isConnected) document.body.append(player);

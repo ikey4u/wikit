@@ -491,13 +491,14 @@ fn lookup(
     }
     let audio_script = include_str!("service/audio.js");
     let defaults = state.reading.stylesheet();
+    let audio_notice = ".wikit-pronunciation-error:not([hidden]) { margin: 0 0 1rem; padding: .75rem 1rem; border: 1px solid currentColor; border-radius: .5rem; font-size: 90%; }";
     let style = if state.reading.preserve_dictionary_style {
         style
     } else {
         String::new()
     };
     let html = format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base href="{}"><style>{defaults}</style><style>{style}</style></head><body>{body}<script>{audio_script}</script><script>{script}</script></body></html>"#,
+        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base href="{}"><style>{defaults}{audio_notice}</style><style>{style}</style></head><body>{body}<script>{audio_script}</script><script>{script}</script></body></html>"#,
         escape(&base)
     );
     Ok(
