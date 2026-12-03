@@ -607,6 +607,7 @@ impl Wikit {
             }
         }
         let body = match &self.definition {
+            None if self.failed_lookup.is_some() => self.lookup_error(cx).into_any_element(),
             Some(definition) if !definition.candidates.is_empty() => {
                 let mut rows = v_flex().gap(px(2.));
                 for (index, candidate) in definition.candidates.iter().enumerate() {
@@ -708,6 +709,69 @@ impl Wikit {
             .child(div().h(px(1.)).bg(p.line))
             .child(body)
             .into_any_element()
+    }
+
+    fn lookup_error(&self, cx: &mut Context<Self>) -> Div {
+        let p = Palette::get(cx);
+        let (bookmark, exact) = self.failed_lookup.clone().expect("failed lookup");
+        let server = self
+            .data
+            .dictionaries
+            .iter()
+            .find(|book| book.id == bookmark.dictionary)
+            .and_then(|book| book.server.as_deref());
+        let local = self
+            .data
+            .dictionaries
+            .iter()
+            .find(|book| book.server.is_none())
+            .map(|book| book.id.clone());
+        let title = match server {
+            Some(_) if self.error.contains("timed out") => "在线词典连接超时",
+            Some(_) => "暂时无法访问在线词典",
+            None => "查词失败",
+        };
+        let explanation = server.map_or_else(
+            || self.error.clone(),
+            |server| format!("无法访问 {server}。查询词已保留。"),
+        );
+        v_flex()
+            .flex_1()
+            .gap(px(14.))
+            .pt(px(21.))
+            .px(px(12.))
+            .child(
+                div()
+                    .text_size(px(34.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(div().text_color(p.muted).child(explanation))
+            .child(
+                h_flex()
+                    .gap(px(8.))
+                    .flex_wrap()
+                    .child(
+                        Button::new("retry-lookup")
+                            .primary()
+                            .label("重试")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.lookup_entry(Some(bookmark.clone()), exact, window, cx);
+                            })),
+                    )
+                    .when_some(local.filter(|_| server.is_some()), |row, dictionary| {
+                        row.child(Button::new("lookup-local").label("换用本地词典").on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                this.choose_dictionary(dictionary.clone(), window, cx);
+                            }),
+                        ))
+                    })
+                    .when(server.is_some(), |row| {
+                        row.child(Button::new("lookup-connection").label("连接设置").on_click(
+                            cx.listener(|this, _, _, cx| this.navigate(Page::Connect, cx)),
+                        ))
+                    }),
+            )
     }
 
     /// Offer previous lookups when the user has a history.
@@ -1328,10 +1392,13 @@ impl Render for Wikit {
         };
         let content = v_flex()
             .flex_1()
+            .min_w_0()
             .min_h_0()
             .gap(px(12.))
             .when(
-                !self.error.is_empty() && self.page != Page::ImportError,
+                !self.error.is_empty()
+                    && self.page != Page::ImportError
+                    && self.failed_lookup.is_none(),
                 |column| {
                     column.child(
                         h_flex()
@@ -1344,7 +1411,13 @@ impl Render for Wikit {
                             .text_color(cx.theme().danger)
                             .text_size(px(12.))
                             .child(icon(IconName::CircleAlert, 16.))
-                            .child(div().flex_1().child(self.error.clone()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(self.error.clone()),
+                            )
                             .child(
                                 Button::new("dismiss-error")
                                     .ghost()

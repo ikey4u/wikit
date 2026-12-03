@@ -180,6 +180,7 @@ pub struct Wikit {
     busy: bool,
     message: String,
     error: String,
+    failed_lookup: Option<(Bookmark, bool)>,
     browser: Rc<Browser>,
     definition: Option<Definition>,
     dictionary_details: Option<DictionaryDetails>,
@@ -325,6 +326,7 @@ impl Wikit {
             busy: false,
             message: String::new(),
             error: String::new(),
+            failed_lookup: None,
             browser,
             definition: None,
             dictionary_details: None,
@@ -363,7 +365,20 @@ impl Wikit {
         }
         self.busy = true;
         self.error.clear();
+        self.failed_lookup = None;
         self.message.clear();
+        let lookup = match &request {
+            Request::Lookup { dictionary, word } | Request::LookupHeadword { dictionary, word } => {
+                Some((
+                    Bookmark {
+                        dictionary: dictionary.clone(),
+                        word: word.clone(),
+                    },
+                    matches!(&request, Request::LookupHeadword { .. }),
+                ))
+            }
+            _ => None,
+        };
         let client = self.client.clone();
         let task = cx.background_executor().spawn(async move {
             let response = client.request_for_custom_origin::<T>(request)?;
@@ -382,6 +397,10 @@ impl Wikit {
                     }
                     Err(error) => {
                         this.error = error;
+                        if this.page == Page::Search && lookup.is_some() {
+                            this.definition = None;
+                            this.failed_lookup = lookup;
+                        }
                         if this.page == Page::ImportProgress {
                             this.navigate(Page::ImportError, cx);
                         }
@@ -463,10 +482,12 @@ impl Wikit {
         if self.selected == dictionary {
             return;
         }
-        let word = self.definition.as_ref().and_then(|_| {
-            let word = self.search.read(cx).value().trim().to_owned();
-            (!word.is_empty()).then_some(word)
-        });
+        let word = (self.definition.is_some() || self.failed_lookup.is_some())
+            .then(|| {
+                let word = self.search.read(cx).value().trim().to_owned();
+                word
+            })
+            .filter(|word| !word.is_empty());
         self.request::<serde_json::Value>(
             Request::Select {
                 dictionary: dictionary.clone(),
@@ -493,6 +514,7 @@ impl Wikit {
             return;
         }
         self.page = page;
+        self.failed_lookup = None;
         if page == Page::Notes {
             self.note_page = reading::NotePage::Directory;
         }
@@ -548,6 +570,10 @@ impl Wikit {
             return;
         }
         self.navigate(Page::Search, cx);
+        if self.search.read(cx).value().as_ref() != word {
+            self.search
+                .update(cx, |input, cx| input.set_value(word.clone(), window, cx));
+        }
         let request = if exact {
             Request::LookupHeadword { dictionary, word }
         } else {
@@ -602,6 +628,7 @@ impl Wikit {
             self.show_html(&definition.html, &definition.base_url);
         }
         self.definition = Some(definition);
+        self.failed_lookup = None;
         self.page = Page::Search;
         cx.notify();
     }
@@ -628,6 +655,7 @@ impl Wikit {
     /// Leave the open definition and return to recent words, keeping the reading trail.
     pub(crate) fn close_reading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.definition = None;
+        self.failed_lookup = None;
         self.error.clear();
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
