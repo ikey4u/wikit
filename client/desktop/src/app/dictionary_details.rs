@@ -385,6 +385,10 @@ impl Wikit {
             ("词典文件", details.filename.clone()),
             ("格式", details.format.clone()),
             (
+                "语言",
+                Some(details.language.clone().unwrap_or_else(|| "未标注".into())),
+            ),
+            (
                 "配套文件",
                 (!details.companions.is_empty()).then(|| details.companions.join("、")),
             ),

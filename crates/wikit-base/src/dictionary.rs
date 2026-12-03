@@ -58,6 +58,7 @@ impl Format {
 pub struct Dictionary {
     path: PathBuf,
     name: String,
+    language: Option<String>,
     content: Content,
     audio: HashMap<String, Arc<[u8]>>,
 }
@@ -98,6 +99,7 @@ impl Dictionary {
         // File URLs and older installations can point at a Wikit file without a suffix.
         let format = Format::from_path(&path).unwrap_or(Format::Wikit);
         let indexed = |(name, entries)| (name, Content::Indexed(entries));
+        let mut language = None;
         let (name, content) = match format {
             Format::Wikit => {
                 let book = LocalDictionary::load(&path)?;
@@ -125,7 +127,11 @@ impl Dictionary {
             }
             Format::StarDict => indexed(stardict::open(&path)?),
             Format::Dictd => indexed(dictd::open(&path)?),
-            Format::Xdxf => indexed(xdxf::open(&path)?),
+            Format::Xdxf => {
+                let result = xdxf::open(&path)?;
+                language = result.language;
+                indexed((result.name, result.entries))
+            }
         };
         let audio = if format == Format::Mdx {
             crate::audio::archives(&path)?
@@ -136,11 +142,15 @@ impl Dictionary {
             audio,
             path,
             name,
+            language,
             content,
         })
     }
     pub fn name(&self) -> &str {
         &self.name
+    }
+    pub fn language(&self) -> Option<&str> {
+        self.language.as_deref()
     }
     pub fn path(&self) -> &Path {
         &self.path

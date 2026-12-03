@@ -50,7 +50,7 @@ fn import_select_and_look_up_all_five_after_original_files_are_removed() {
     fs::write(&dictd, "cat\tC\tE\n").unwrap();
     fs::write(dictd.with_extension("dict"), b"__<&OK").unwrap();
     let xdxf = dir.join("visual.xdxf");
-    fs::write(&xdxf, "<xdxf><full_name>XML</full_name><ar><k>cat<opt>s</opt></k><def><b>XML &amp; text</b></def></ar></xdxf>").unwrap();
+    fs::write(&xdxf, r#"<xdxf lang_from="ENG" lang_to="ZHO"><full_name>XML</full_name><ar><k>cat<opt>s</opt></k><def><b>XML &amp; text</b></def></ar></xdxf>"#).unwrap();
     let requests = [
         (
             json!({"action":"import","source":wikit}),
@@ -93,6 +93,15 @@ fn import_select_and_look_up_all_five_after_original_files_are_removed() {
         );
         assert!(result["html"].as_str().unwrap().contains(html), "{result}");
         assert_eq!(result["count"], 1);
+        let details = call(
+            root.path(),
+            json!({"action":"dictionaryDetails","dictionary":id}),
+        );
+        if word == "cats" {
+            assert_eq!(details["language"], "ENG → ZHO");
+        } else {
+            assert!(details["language"].is_null(), "{details}");
+        }
     }
 }
 

@@ -69,6 +69,10 @@ class LookupTest {
                     android.util.Log.i("WikitAudio", "$scheme $id completed")
                 }
             }
+            compose.runOnUiThread { reader.page = "Preview" }
+            compose.onNodeWithText("刷新").performClick()
+            assertWebContent("document.body.innerText", "greeting")
+            captureReviewState("dictionary-preview")
         } finally { root.deleteRecursively() }
     }
 
@@ -92,17 +96,34 @@ class LookupTest {
             compose.runOnUiThread {
                 reader.page = "Preview"
             }
+            compose.onNodeWithText("词典实时预览").assertIsDisplayed()
+            compose.onNodeWithText("词条").performTextInput("hello")
+            compose.onNodeWithText("刷新").performClick()
+            assertWebContent("document.body.innerText", "预览资源错误")
+            assertWebContent("document.body.innerText", "A spoken greeting")
+            captureReviewState("preview-diagnostics")
+            compose.onNodeWithText("本地 HTML").performClick()
             compose.onNodeWithText("HTML file or folder").performTextInput(preview.path)
             compose.onNodeWithText("刷新预览").performClick()
-            compose.onNodeWithText("词条预览").assertIsDisplayed()
             assertWebContent("document.body.innerText", "扇形叶片")
             captureReviewState("preview")
+            compose.runOnUiThread { reader.page = "Settings" }
+            compose.onNodeWithText("服务器连接").performClick()
+            compose.onNodeWithText("Wikit 服务地址").assertIsDisplayed()
+            captureReviewState("settings-connect")
+            compose.onNodeWithText("取消").performClick()
+            compose.onNodeWithText("服务器连接").assertIsDisplayed()
             compose.onNodeWithText("查词").performClick()
             compose.runOnUiThread { reader.search(id, "hello") }
             assertWebContent("document.body.innerText", "hello")
             assertTrue(reader.entry!!.getString("html").contains("data:audio/wav;base64,"))
-            tapWebLink("document.querySelector('a[data-wikit-audio]')", "data:")
-            assertWebContent("(document.querySelector('.wikit-pronunciation-error') || {}).innerText", "发音无法播放")
+            assertWebContent("""
+                (() => {
+                  const link = document.querySelector('a[data-wikit-audio]');
+                  if (link && !document.querySelector('.wikit-pronunciation-error')) link.click();
+                  return (document.querySelector('.wikit-pronunciation-error') || {}).innerText;
+                })()
+            """.trimIndent(), "发音无法播放")
             captureReviewState("audio-error")
         } finally { root.deleteRecursively() }
     }
@@ -301,6 +322,9 @@ class LookupTest {
             assertEquals(books[1], reader.entry?.optString("dictionary"))
             compose.onNodeWithText("历史").performClick()
             compose.onNodeWithText("清空历史").performClick()
+            compose.onNodeWithText("当前设备").assertIsDisplayed()
+            compose.onNodeWithText("记录数").assertIsDisplayed()
+            captureReviewState("clear-history")
             compose.onNodeWithText("保留记录").performClick()
             compose.onNodeWithText("清空历史").assertIsDisplayed()
             assertTrue(DictionaryService.call(root, "snapshot").rows("history").isNotEmpty())

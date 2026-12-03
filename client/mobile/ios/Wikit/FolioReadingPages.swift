@@ -145,17 +145,10 @@ struct FolioReadingPages: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 15) {
         heading("阅读偏好")
-        Picker("正文字号", selection: $reader.readingDraft.fontSize) {
-          Text("标准 · 17px").tag(17)
-          Text("较大 · 19px").tag(19)
-          Text("最大 · 22px").tag(22)
-        }
-        .accessibilityIdentifier("reading-font-size")
-        Picker("行间距", selection: $reader.readingDraft.lineSpacing) {
-          Text("舒适 · 1.8").tag(18)
-          Text("紧凑 · 1.5").tag(15)
-          Text("宽松 · 2.0").tag(20)
-        }
+        readingField("正文字号", identifier: "reading-font-size", selection: $reader.readingDraft.fontSize,
+                     options: [(17, "标准 · 17px"), (19, "较大 · 19px"), (22, "最大 · 22px")])
+        readingField("行间距", identifier: "reading-line-spacing", selection: $reader.readingDraft.lineSpacing,
+                     options: [(18, "舒适 · 1.8"), (15, "紧凑 · 1.5"), (20, "宽松 · 2.0")])
         Divider()
         Toggle("保留词典原始样式", isOn: $reader.readingDraft.preserveDictionaryStyle)
         Text("优先加载词典自带样式和资源。").font(.caption).foregroundStyle(FolioColors.dim)
@@ -179,6 +172,35 @@ struct FolioReadingPages: View {
             .buttonStyle(.borderedProminent)
         }
       }.padding(.vertical, 10)
+    }
+  }
+
+  private func readingField(_ title: String, identifier: String, selection: Binding<Int>,
+                            options: [(value: Int, title: String)]) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(title).font(.subheadline.weight(.semibold)).accessibilityHidden(true)
+      Menu {
+        Picker(title, selection: selection) {
+          ForEach(options.indices, id: \.self) { index in
+            Text(options[index].title).tag(options[index].value)
+          }
+        }
+      } label: {
+        HStack {
+          Text(options.first { $0.value == selection.wrappedValue }?.title ?? title)
+          Spacer()
+          Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+        }
+        .foregroundStyle(FolioColors.ink)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .background(FolioColors.paper, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(FolioColors.line))
+      }
+      .accessibilityLabel(title)
+      .accessibilityValue(options.first { $0.value == selection.wrappedValue }?.title ?? "")
+      .accessibilityIdentifier(identifier)
     }
   }
 }

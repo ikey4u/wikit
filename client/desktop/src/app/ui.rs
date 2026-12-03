@@ -1256,58 +1256,122 @@ impl Wikit {
     fn preview_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::get(cx);
         let live = self.live_preview.is_some();
+        let local = self.preview_local_file;
+        let selected = !self.selected.is_empty();
+        let has_word = !self.preview_word.read(cx).value().trim().is_empty();
+        let dictionary_controls = h_flex()
+            .gap_2()
+            .items_center()
+            .child(
+                div()
+                    .text_color(p.muted)
+                    .child(self.dictionary_name(&self.selected)),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .max_w(px(320.))
+                    .flex_1()
+                    .child(Input::new(&self.preview_word)),
+            )
+            .child(
+                Button::new("refresh-dictionary-preview")
+                    .label("刷新")
+                    .primary()
+                    .disabled(self.busy || !selected || !has_word)
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.preview_lookup(false, window, cx)),
+                    ),
+            );
         v_flex()
             .flex_1()
             .min_h_0()
             .gap(px(16.))
-            .child(heading(
-                "Preview",
-                "Check a dictionary page, with its styles, scripts and media, while you author it.",
-                p,
-            ))
             .child(
                 h_flex()
+                    .items_start()
+                    .justify_between()
                     .gap_2()
-                    .items_center()
-                    .child(div().flex_1().child(Input::new(&self.preview_path)))
-                    .child(Button::new("preview-open").label("Browse…").on_click(
-                        cx.listener(|this, _, window, cx| this.pick_file(true, window, cx)),
+                    .child(heading(
+                        if local {
+                            "本地 HTML 预览"
+                        } else {
+                            "词典实时预览"
+                        },
+                        "",
+                        p,
                     ))
                     .child(
-                        Button::new("preview-refresh")
-                            .label("Refresh")
-                            .icon(IconName::RefreshCw)
-                            .primary()
-                            .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, window, cx| this.preview(window, cx))),
-                    )
-                    .child(
-                        Button::new("preview-live")
-                            .label(if live { "Live · On" } else { "Live preview" })
-                            .selected(live)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if this.live_preview.take().is_none() {
-                                    this.live_preview =
-                                        Some(cx.spawn_in(window, async move |this, cx| {
-                                            loop {
-                                                cx.background_executor()
-                                                    .timer(Duration::from_millis(1200))
-                                                    .await;
-                                                if this
-                                                    .update_in(cx, |this, window, cx| {
-                                                        this.preview(window, cx)
-                                                    })
-                                                    .is_err()
-                                                {
-                                                    break;
-                                                }
-                                            }
-                                        }));
-                                }
-                                cx.notify();
-                            })),
+                        h_flex()
+                            .gap_2()
+                            .when(!local, |row| {
+                                row.child(
+                                    Button::new("preview-diagnostics")
+                                        .label("资源诊断")
+                                        .disabled(self.busy || !selected || !has_word)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.preview_lookup(true, window, cx)
+                                        })),
+                                )
+                            })
+                            .child(
+                                Button::new("preview-source")
+                                    .label(if local { "预览词条" } else { "本地 HTML" })
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_preview_source(window, cx)
+                                    })),
+                            ),
                     ),
             )
+            .when(!local, |page| page.child(dictionary_controls))
+            .when(local, |page| {
+                page.child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(div().flex_1().child(Input::new(&self.preview_path)))
+                        .child(Button::new("preview-open").label("Browse…").on_click(
+                            cx.listener(|this, _, window, cx| this.pick_file(true, window, cx)),
+                        ))
+                        .child(
+                            Button::new("preview-refresh")
+                                .label("Refresh")
+                                .icon(IconName::RefreshCw)
+                                .primary()
+                                .disabled(self.busy)
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.preview(window, cx)),
+                                ),
+                        )
+                        .child(
+                            Button::new("preview-live")
+                                .label(if live { "Live · On" } else { "Live preview" })
+                                .selected(live)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if this.live_preview.take().is_none() {
+                                        this.live_preview =
+                                            Some(cx.spawn_in(window, async move |this, cx| {
+                                                loop {
+                                                    cx.background_executor()
+                                                        .timer(Duration::from_millis(1200))
+                                                        .await;
+                                                    if this
+                                                        .update_in(cx, |this, window, cx| {
+                                                            this.preview(window, cx)
+                                                        })
+                                                        .is_err()
+                                                    {
+                                                        break;
+                                                    }
+                                                }
+                                            }));
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
             .child(
                 panel(p)
                     .flex_1()
@@ -1322,8 +1386,18 @@ impl Wikit {
                     .when(self.preview.is_none(), |paper| {
                         paper.child(self.empty_state(
                             IconName::SquareTerminal,
-                            "Nothing to preview yet",
-                            "Open an HTML file, or a folder containing index.html.",
+                            if local {
+                                "尚未打开文件"
+                            } else {
+                                "尚未预览词条"
+                            },
+                            if local {
+                                "打开 HTML 文件或包含 index.html 的目录。"
+                            } else if selected {
+                                "输入词条并刷新预览。"
+                            } else {
+                                "先在词库添加一部词典。"
+                            },
                             None,
                             cx,
                         ))
@@ -1348,8 +1422,12 @@ impl Render for Wikit {
                 self.source.read(cx).focus_handle(cx),
             ),
             (
-                self.page == Page::Preview,
+                self.page == Page::Preview && self.preview_local_file,
                 self.preview_path.read(cx).focus_handle(cx),
+            ),
+            (
+                self.page == Page::Preview && !self.preview_local_file,
+                self.preview_word.read(cx).focus_handle(cx),
             ),
             (
                 self.page == Page::Notes

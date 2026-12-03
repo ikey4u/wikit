@@ -53,6 +53,8 @@ pub struct Dictionary {
     pub name: String,
     /// Display address for a live server. Imported files are always on-device.
     pub server: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -111,6 +113,12 @@ pub enum Request {
     },
     Preview {
         path: String,
+    },
+    PreviewLookup {
+        dictionary: String,
+        word: String,
+        #[serde(default)]
+        diagnostics: bool,
     },
 }
 
@@ -252,6 +260,7 @@ fn source_dictionaries(state: &State, source: &str) -> Result<Vec<Dictionary>> {
             id: dictionary_id(source, "local"),
             name,
             server: None,
+            language: None,
         }]);
     }
 
@@ -266,6 +275,7 @@ fn source_dictionaries(state: &State, source: &str) -> Result<Vec<Dictionary>> {
             id: dictionary_id(source, &item.id),
             name: item.name,
             server: Some(server.clone()),
+            language: item.language,
         })
         .collect())
 }
@@ -287,6 +297,7 @@ mod wikit_proto_meta {
     pub struct Meta {
         pub id: String,
         pub name: String,
+        pub language: Option<String>,
     }
 }
 
@@ -334,16 +345,41 @@ fn escape(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+fn open_local(state: &State, source: &str, path: &Path) -> Result<Arc<LocalBook>> {
+    if !state.titles.contains_key(source) {
+        return LocalBook::open(path)
+            .map(Arc::new)
+            .map_err(|e| e.to_string());
+    }
+    let mut cached = LAST_BOOK
+        .lock()
+        .map_err(|_| "Dictionary cache unavailable")?;
+    if let Some((_, book)) = cached.as_ref().filter(|(last, _)| last == path) {
+        return Ok(Arc::clone(book));
+    }
+    let book = Arc::new(LocalBook::open(path).map_err(|e| e.to_string())?);
+    *cached = Some((path.to_owned(), Arc::clone(&book)));
+    Ok(book)
+}
+
+enum LookupMode {
+    Read { exact: bool },
+    Preview { diagnostics: bool },
+}
+
 fn lookup(
     state: &State,
     id: &str,
     word: &str,
-    exact: bool,
+    mode: LookupMode,
     embed_remote_audio: bool,
 ) -> Result<Value> {
     let source = source_for(state, id)?;
     let (_, remote) = id.split_once(':').ok_or("Select a dictionary first")?;
     let url = source_url(source)?;
+    let preview = matches!(mode, LookupMode::Preview { .. });
+    let exact = !matches!(mode, LookupMode::Read { exact: false });
+    let mut resource_errors = std::collections::BTreeSet::new();
     let normalized = wikit_base::util::normalize_word(word);
     let select_headword = |entries: &mut Vec<(String, String)>| {
         if exact {
@@ -353,20 +389,7 @@ fn lookup(
     };
     let (entries, style, script, base) = if url.scheme() == "file" {
         let path = url.to_file_path().map_err(|_| "Invalid dictionary path")?;
-        let dict = if state.titles.contains_key(source) {
-            let mut cached = LAST_BOOK
-                .lock()
-                .map_err(|_| "Dictionary cache unavailable")?;
-            if cached.as_ref().is_none_or(|(last, _)| last != &path) {
-                *cached = Some((
-                    path.clone(),
-                    Arc::new(LocalBook::open(&path).map_err(|e| e.to_string())?),
-                ));
-            }
-            Arc::clone(&cached.as_ref().unwrap().1)
-        } else {
-            Arc::new(LocalBook::open(&path).map_err(|e| e.to_string())?)
-        };
+        let dict = open_local(state, source, &path)?;
         let base = Url::from_directory_path(path.parent().ok_or("Invalid path")?)
             .map_err(|_| "Invalid path")?
             .to_string();
@@ -374,11 +397,14 @@ fn lookup(
         select_headword(&mut entries);
         for (_, html) in &mut entries {
             if let Some(rendered) = audio::rewrite(html, |key| {
-                Some(
-                    dict.audio(key)
-                        .map(|data| audio::data_url(key, &data))
-                        .unwrap_or_else(|| "data:audio/wav;base64,".into()),
-                )
+                let data = dict.audio(key);
+                if preview && data.is_none() && resource_errors.len() < 30 {
+                    resource_errors.insert(format!("{key} · 未找到"));
+                }
+                Some(data.map_or_else(
+                    || "data:audio/wav;base64,".into(),
+                    |data| audio::data_url(key, &data),
+                ))
             }) {
                 *html = rendered;
             }
@@ -395,12 +421,17 @@ fn lookup(
             .json()
             .map_err(|e| e.to_string())?;
         select_headword(&mut entries);
-        let style = get(&url, "style", &[("dictname", remote)])?
-            .text()
-            .map_err(|e| e.to_string())?;
-        let script = get(&url, "script", &[("dictname", remote)])?
-            .text()
-            .map_err(|e| e.to_string())?;
+        let mut resource = |operation, label| match get(&url, operation, &[("dictname", remote)])
+            .and_then(|response| response.text().map_err(|e| e.to_string()))
+        {
+            Err(error) if preview => {
+                resource_errors.insert(format!("{label} · {error}"));
+                Ok(String::new())
+            }
+            result => result,
+        };
+        let style = resource("style", "词典 CSS")?;
+        let script = resource("script", "词典 JavaScript")?;
         // New servers expose a per-dictionary media root; old servers keep the base URL.
         let asset_path = get(&url, "base", &[("dictname", remote)])
             .ok()
@@ -415,7 +446,7 @@ fn lookup(
             .map(|asset| asset.to_string())
             .unwrap_or(base_url);
         let assets = Url::parse(&asset_base).map_err(|e| e.to_string())?;
-        let fetch_audio = if !embed_remote_audio && url.username().is_empty() {
+        let fetch_audio = if !preview && !embed_remote_audio && url.username().is_empty() {
             None
         } else {
             Some(http()?)
@@ -450,6 +481,12 @@ fn lookup(
                                     r.take(limit + 1).read_to_end(&mut bytes).ok()?;
                                     (bytes.len() as u64 <= limit).then_some(bytes)
                                 });
+                            if preview
+                                && bytes.as_ref().is_none_or(Vec::is_empty)
+                                && resource_errors.len() < 30
+                            {
+                                resource_errors.insert(format!("{key} · 加载失败"));
+                            }
                             audio::data_url(key, bytes.as_deref().unwrap_or_default())
                         })
                         .clone(),
@@ -481,6 +518,30 @@ fn lookup(
         Vec::new()
     };
     let mut body = String::new();
+    let preview_script = if let LookupMode::Preview { diagnostics } = mode {
+        let visible = diagnostics || !resource_errors.is_empty();
+        let heading = if resource_errors.is_empty() {
+            "资源诊断"
+        } else {
+            "预览资源错误"
+        };
+        let message = if resource_errors.is_empty() {
+            "当前词条未报告资源错误。"
+        } else {
+            "基础释义仍可查看。请检查资源路径和文件名大小写。"
+        };
+        body.push_str(&format!(
+            "<details id=\"wikit-resource-diagnostics\" open{}><summary>{heading}</summary><p>{message}</p><ul>",
+            if visible { "" } else { " hidden" }
+        ));
+        for error in resource_errors {
+            body.push_str(&format!("<li>{}</li>", escape(&error)));
+        }
+        body.push_str("</ul></details>");
+        format!("<script>{}</script>", include_str!("service/preview.js"))
+    } else {
+        String::new()
+    };
     for (headword, meaning) in &entries {
         body.push_str(&format!(
             "<article><h2>{}</h2>{meaning}</article>",
@@ -491,15 +552,16 @@ fn lookup(
         body.push_str("<p>No matching entry. Try another spelling.</p>");
     }
     let audio_script = include_str!("service/audio.js");
+    let night = include_str!("service/night.css");
     let defaults = state.reading.stylesheet();
-    let audio_notice = ".wikit-pronunciation-error:not([hidden]) { margin: 0 0 1rem; padding: .75rem 1rem; border: 1px solid currentColor; border-radius: .5rem; font-size: 90%; }";
+    let notices = ".wikit-pronunciation-error:not([hidden]), #wikit-resource-diagnostics:not([hidden]) { margin: 0 0 1rem; padding: .75rem 1rem; border: 1px solid currentColor; border-radius: .5rem; font-size: 90%; } #wikit-resource-diagnostics p { margin: .5rem 0; }";
     let style = if state.reading.preserve_dictionary_style {
         style
     } else {
         String::new()
     };
     let html = format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base href="{}"><style>{defaults}{audio_notice}</style><style>{style}</style></head><body>{body}<script>{audio_script}</script><script>{script}</script></body></html>"#,
+        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base href="{}">{preview_script}<style>{defaults}{notices}</style><style>{style}</style><style id="wikit-night" media="(prefers-color-scheme: dark)">{night}</style></head><body>{body}<script>{audio_script}</script><script>{script}</script></body></html>"#,
         escape(&base)
     );
     Ok(
@@ -584,13 +646,37 @@ pub(super) fn execute_for_view(
             if word.len() > 512 {
                 return Err("Search text is too long".into());
             }
-            let result = lookup(&state, &dictionary, &word, exact, embed_remote_audio)?;
+            let result = lookup(
+                &state,
+                &dictionary,
+                &word,
+                LookupMode::Read { exact },
+                embed_remote_audio,
+            )?;
             state.selected = dictionary.clone();
             let bookmark = Bookmark { dictionary, word };
             state.history.retain(|b| b != &bookmark);
             state.history.insert(0, bookmark);
             state.history.truncate(MAX_HISTORY);
             result
+        }
+        Request::PreviewLookup {
+            dictionary,
+            word,
+            diagnostics,
+        } => {
+            changed = false;
+            let word = word.trim();
+            if word.is_empty() || word.len() > 512 {
+                return Err("Enter a preview word of up to 512 bytes".into());
+            }
+            lookup(
+                &state,
+                &dictionary,
+                word,
+                LookupMode::Preview { diagnostics },
+                embed_remote_audio,
+            )?
         }
         Request::Favorite { dictionary, word } => {
             let bookmark = Bookmark { dictionary, word };
@@ -687,6 +773,24 @@ mod tests {
         )
         .unwrap();
         root
+    }
+    #[test]
+    fn preview_keeps_definition_when_audio_is_missing_without_recording_history() {
+        let root = clean();
+        let path = root.path().join("Voices.mdx");
+        fs::write(&path, include_bytes!("../tests/fixtures/audio/Voices.mdx")).unwrap();
+        let imported = call(root.path(), json!({"action":"importFiles", "paths":[path]}));
+        let dictionary = imported["importedDictionary"].as_str().unwrap();
+        let preview = call(
+            root.path(),
+            json!({"action":"previewLookup", "dictionary":dictionary, "word":"hello"}),
+        );
+        let html = preview["html"].as_str().unwrap();
+        assert!(html.contains("A spoken greeting"));
+        assert!(html.contains("预览资源错误") && html.contains("未找到"));
+        let snapshot = call(root.path(), json!({"action":"snapshot"}));
+        assert!(snapshot["history"].as_array().unwrap().is_empty());
+        assert_eq!(snapshot["selected"], imported["selected"]);
     }
     #[test]
     fn word_notes_keep_same_named_sources_distinct_and_preserve_legacy_text() {

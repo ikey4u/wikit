@@ -1,4 +1,4 @@
-use super::{Result, State, source_dictionaries, source_for, source_url};
+use super::{Result, State, open_local, source_dictionaries, source_for, source_url};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use wikit_base::{audio, dictionary::Format};
@@ -11,6 +11,7 @@ pub struct DictionaryDetails {
     pub server: Option<String>,
     pub filename: Option<String>,
     pub format: Option<String>,
+    pub language: Option<String>,
     pub companions: Vec<String>,
     pub source_count: usize,
 }
@@ -30,6 +31,7 @@ pub(super) fn open(state: &State, id: &str) -> Result<DictionaryDetails> {
         server: book.server,
         filename: None,
         format: None,
+        language: book.language,
         companions: Vec::new(),
         source_count,
     };
@@ -37,6 +39,11 @@ pub(super) fn open(state: &State, id: &str) -> Result<DictionaryDetails> {
         let path = url.to_file_path().map_err(|_| "Invalid dictionary path")?;
         details.filename = filename(&path);
         let format = Format::from_path(&path).unwrap_or(Format::Wikit);
+        if format == Format::Xdxf {
+            details.language = open_local(state, source, &path)?
+                .language()
+                .map(str::to_owned);
+        }
         details.format = Some(
             match format {
                 Format::Wikit => "Wikit",

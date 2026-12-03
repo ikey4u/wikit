@@ -59,6 +59,7 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
     var selected by mutableStateOf(""); private set
     var busy by mutableStateOf(false); private set
     var message by mutableStateOf("")
+    var failedLookupServer by mutableStateOf<String?>(null); private set
     private val trail = mutableListOf<JSONObject>()
     var position by mutableIntStateOf(-1); private set
     val canAdvance get() = position < trail.lastIndex
@@ -86,7 +87,18 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
         value.optJSONArray("errors")?.let { if (it.length() > 0) message = it.getString(0) }
     }
     private suspend fun lookup(book: String, word: String, exact: Boolean = false) {
-        val next = call(if (exact) "lookupHeadword" else "lookup", "dictionary" to book, "word" to word.trim())
+        failedLookupServer = null
+        val next = try {
+            call(if (exact) "lookupHeadword" else "lookup", "dictionary" to book, "word" to word.trim())
+        } catch (error: Exception) {
+            val remote = snapshot.rows("dictionaries").firstOrNull { it.optString("id") == book && !it.isNull("server") }
+            if (remote == null) throw error
+            failedLookupServer = remote.getString("server")
+            entry = null
+            query = word
+            page = "Search"
+            return
+        }
         while (trail.lastIndex > position) trail.removeAt(trail.lastIndex)
         trail.add(next)
         if (trail.size > 50) trail.removeAt(0)
@@ -94,6 +106,7 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
         applySnapshot(call("snapshot"))
     }
     private fun show(index: Int) {
+        failedLookupServer = null
         position = index
         entry = trail[index]
         query = trail[index].getString("word")
@@ -105,13 +118,22 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
     fun choose(id: String) = perform {
         page = "Search"
         if (id == selected) return@perform
-        val word = query.trim().takeIf { entry != null && it.isNotEmpty() }
+        val word = query.trim().takeIf { (entry != null || failedLookupServer != null) && it.isNotEmpty() }
         call("select", "dictionary" to id)
         selected = id
         entry = null
         word?.let { lookup(id, it) }
     }
-    fun clear() { entry = null; query = "" }
+    fun clear() {
+        entry = null
+        failedLookupServer = null
+        query = ""
+    }
+    fun clearHistory() = perform {
+        call("clearHistory")
+        applySnapshot(call("snapshot"))
+        page = "History"
+    }
     fun mutate(action: String, vararg args: Pair<String, Any>) = perform {
         val result = call(action, *args)
         applySnapshot(if (result.has("dictionaries")) result else call("snapshot"))
@@ -180,6 +202,10 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
         page = "Search"
     }
     fun openPreview(path: String) = perform { preview = call("preview", "path" to path) }
+    fun previewWord(word: String, diagnostics: Boolean) = perform {
+        preview = call("previewLookup", "dictionary" to selected, "word" to word, "diagnostics" to diagnostics)
+    }
+    fun clearPreview() { preview = null; message = "" }
     private suspend fun finishImport(action: suspend () -> JSONObject) {
         importedBook = null
         importProgress = null
@@ -212,17 +238,21 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
     fun connect(address: String) = perform {
         applySnapshot(call("addSource", "source" to address))
         importAddress = ""
-        page = "Library"
+        page = if (sourceReturn == "Settings") "Settings" else "Library"
     }
     fun prepareImport(uris: List<Uri>) = perform {
         val app = getApplication<Application>()
         importNames = withContext(Dispatchers.IO) { uris.map { filename(app, it) } }
         pendingImport = uris
     }
-    fun openSource(destination: String) {
+    private var sourceReturn = "AddSource"
+
+    fun openSource(destination: String, returnPage: String = "AddSource") {
         if (page != destination) importAddress = ""
+        sourceReturn = returnPage
         page = destination
     }
+    fun cancelSource() { page = sourceReturn }
     fun importPrepared() {
         if (pendingImport.isNotEmpty()) importFiles(pendingImport)
     }

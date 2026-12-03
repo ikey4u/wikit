@@ -16,6 +16,25 @@ def seed_notes(state):
     )
 
 
+def dictionary_remove_button(image, logical_size):
+    if image is None:
+        return None
+    width, height = logical_size
+    scale_x, scale_y = image.width / width, image.height / height
+    points = []
+    for y in range(round(327 * scale_y), min(round(520 * scale_y), image.height)):
+        for x in range(round((width - 125) * scale_x), round((width - 20) * scale_x)):
+            red, green, blue = image.getpixel((x, y))[:3]
+            if red > 115 and red - green > 48 and red - blue > 37:
+                points.append((x, y))
+    if not points:
+        return None
+    first_row = min(point[1] for point in points)
+    button = [(x, y) for x, y in points if y < first_row + round(24 * scale_y)]
+    return (round(sum(x for x, _ in button) / len(button) / scale_x),
+            round(sum(y for _, y in button) / len(button) / scale_y))
+
+
 def capture_routes(output, entry, logical_size, top_inset, click, screenshot):
     captured = set()
     width, height = logical_size
@@ -152,11 +171,15 @@ def capture_reading_routes(output, logical_size, top_inset, click, screenshot, w
     )
     address = (488, 158 + margin)
     refresh = (width - 177, 158 + margin)
+    preview_word = (width - 284, 158 + margin)
+    refresh_word = (width - 44, 158 + margin)
+    preview_source = (width - 62, 72 + margin)
     begin_download = (width - 62, 158 + margin)
-    if tap(preview) and submit(address, work / "missing.html", refresh):
-        snap("preview-error")
-    if tap(settings) and tap(preview) and submit(address, preview_file, refresh):
+    if tap(preview) and submit(preview_word, "hello", refresh_word):
         snap("preview", 1.4)
+        if tap(preview_source) and submit(address, preview_file, refresh):
+            snap("local-html-preview", 1.4)
+        tap(preview_source)
 
     if (tap((60, 200 + margin)) and tap((408, 174 + margin)) and tap(settings)
             and tap((width - 66, 174 + margin)) and tap((302, 238 + margin))):
@@ -232,12 +255,17 @@ def capture_reading_routes(output, logical_size, top_inset, click, screenshot, w
                     snap("online", 1.0)
                     if tap((313, 285 + margin)):
                         snap("audio-error", 1.0)
+                    if tap(preview) and submit(preview_word, "hello", refresh_word):
+                        snap("preview-error", 1.0)
+                    tap(search)
                     server.fail_lookup = True
                     if submit(query, "hello"):
                         snap("lookup-error", 1.0)
         finally:
             server.shutdown()
-    if tap(library) and tap((width - 66, 205 + margin)) and tap((width - 59, 347 + margin)):
-        snap("remove-source")
-        key("escape")
+    if tap(library) and tap((width - 66, 205 + margin)):
+        removal = dictionary_remove_button(screenshot(), logical_size)
+        if removal and tap(removal):
+            snap("remove-source")
+            key("escape")
     return captures

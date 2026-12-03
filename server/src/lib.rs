@@ -12,7 +12,6 @@ use std::{
     sync::Arc,
 };
 use wikit_base::Dictionary;
-use wikit_proto::DictMeta;
 
 struct Entry {
     id: String,
@@ -66,14 +65,23 @@ pub fn router(catalog: Catalog) -> Router {
         .route("/wikit/assets/{id}/{*path}", get(asset))
         .with_state(catalog)
 }
-async fn list(State(catalog): State<Catalog>) -> Json<Vec<DictMeta>> {
+#[derive(serde::Serialize)]
+struct CatalogEntry {
+    id: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
+}
+
+async fn list(State(catalog): State<Catalog>) -> Json<Vec<CatalogEntry>> {
     Json(
         catalog
             .0
             .iter()
-            .map(|e| DictMeta {
+            .map(|e| CatalogEntry {
                 id: e.id.clone(),
                 name: e.dictionary.name().into(),
+                language: e.dictionary.language().map(str::to_owned),
             })
             .collect(),
     )

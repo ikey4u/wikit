@@ -12,6 +12,7 @@ struct DictionaryDetails: Decodable {
   let server: String?
   let filename: String?
   let format: String?
+  let language: String?
   let companions: [String]
   let sourceCount: Int
 }

@@ -99,6 +99,7 @@ struct FolioSidebar: View {
       || (destination == .library && [.dictionary, .addSource, .importFile, .download, .connect, .importProgress, .importSuccess,
         .importError, .preview, .more].contains(page))
       || (destination == .notes && [.noteDetail, .noteEditor, .legacyNotes].contains(page))
+      || (destination == .history && page == .clearHistory)
       || (destination == .settings && [.readingPreferences, .appearance, .about].contains(page))
     return Button { navigate(destination) } label: {
       HStack(spacing: 12) {

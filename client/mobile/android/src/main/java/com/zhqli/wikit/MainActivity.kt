@@ -72,14 +72,15 @@ class MainActivity : ComponentActivity() {
 private fun EntryView(entry: JSONObject, modifier: Modifier, dictionaryEntry: Boolean = false) {
     val html = entry.getString("html")
     val base = entry.getString("baseUrl")
-    val darkPaper = dictionaryEntry && MaterialTheme.colorScheme.background == darkReaderColors.background
-    val document = remember(html, darkPaper) {
-        if (darkPaper) html.replaceFirst("<head>", """
-            <head><style>
-            :root { color-scheme: dark; background: #1c211e; color: #e5e9e2; }
-            a { color: #afc9a7; }
-            </style>
-        """.trimIndent()) else html
+    val darkPaper = MaterialTheme.colorScheme.background == darkReaderColors.background
+    val document = remember(html, dictionaryEntry, darkPaper) {
+        if (dictionaryEntry) {
+            val media = if (darkPaper) "all" else "not all"
+            html.replaceFirst(
+                "id=\"wikit-night\" media=\"(prefers-color-scheme: dark)\"",
+                "id=\"wikit-night\" media=\"$media\"",
+            )
+        } else html
     }
     key(document, base) {
         AndroidView(modifier = modifier, factory = { context ->
@@ -122,7 +123,8 @@ private val darkReaderColors = darkColorScheme(
 private val pageTitle = mapOf("Search" to "查词", "Favorites" to "收藏", "History" to "历史",
     "AddSource" to "添加词典", "ImportFile" to "导入本地词典", "Download" to "下载到本机", "Connect" to "连接在线词典",
     "ImportProgress" to "导入与索引进度", "ImportSuccess" to "导入完成", "ImportError" to "导入失败",
-    "Library" to "词库", "DictionaryDetails" to "词典详情", "Preview" to "词条预览", "Notes" to "笔记",
+    "Library" to "词库", "DictionaryDetails" to "词典详情", "Preview" to "词典实时预览", "Notes" to "笔记",
+    "ClearHistory" to "清空历史确认",
     "NoteDetail" to "词条笔记", "NoteEditor" to "编辑笔记", "LegacyNotes" to "旧版笔记",
     "ReadingPreferences" to "阅读偏好", "Settings" to "设置总览", "Appearance" to "外观", "About" to "关于与版本")
 
@@ -250,7 +252,8 @@ internal fun Reader(model: ReaderModel) {
         when (model.page) {
             "NoteEditor" -> model.cancelNote()
             "NoteDetail", "LegacyNotes" -> model.page = "Notes"
-            "ImportFile", "Download", "Connect" -> model.page = "AddSource"
+            "ClearHistory" -> model.page = "History"
+            "ImportFile", "Download", "Connect" -> model.cancelSource()
             "Notes", "Preview", "Settings", "DictionaryDetails", "AddSource", "ImportProgress", "ImportSuccess", "ImportError" -> model.page = "Library"
             "Appearance", "About" -> model.page = "Settings"
             "ReadingPreferences" -> model.closeReadingPreferences()
@@ -277,7 +280,11 @@ internal fun Reader(model: ReaderModel) {
                 val wide = maxWidth >= 800.dp
                 val mainPages = listOf("Search", "Favorites", "History", "Library")
                 val icons = listOf(R.drawable.ic_lookup, R.drawable.ic_star, R.drawable.ic_clock, R.drawable.ic_book)
-                val destination = if (model.page in mainPages) model.page else "Library"
+                val destination = when {
+                    model.page == "ClearHistory" -> "History"
+                    model.page in mainPages -> model.page
+                    else -> "Library"
+                }
                 Column {
                     Row(Modifier.weight(1f)) {
                         if (wide) NavigationRail {
@@ -397,6 +404,19 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
                 }
                 HorizontalDivider(color = colors.outlineVariant)
             }
+            model.failedLookupServer?.let { server ->
+                val local = books.firstOrNull { it.isNull("server") }
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("在线词典连接失败", style = MaterialTheme.typography.headlineSmall)
+                    Text("无法访问 $server。查询词已保留。", color = colors.onSurfaceVariant)
+                    Button({ model.search() }, enabled = ready && model.query.isNotBlank()) { Text("重试") }
+                    if (local != null) {
+                        OutlinedButton({ model.choose(local.getString("id")) }, enabled = ready) { Text("换用本地词典") }
+                    }
+                    TextButton({ model.openSource("Connect", returnPage = "Search") }, enabled = ready) { Text("连接设置") }
+                }
+            }
             model.entry?.let { entry ->
                 val candidates = entry.rows("candidates")
                 if (candidates.isNotEmpty()) {
@@ -412,33 +432,73 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
         "Notes", "NoteDetail", "NoteEditor", "LegacyNotes", "ReadingPreferences" -> FolioReadingPages(model)
         "Settings", "Appearance", "About" -> FolioSettingsPages(model)
         "Preview" -> {
+            var fileMode by rememberSaveable { mutableStateOf(false) }
             var path by rememberSaveable { mutableStateOf("") }
+            var word by rememberSaveable { mutableStateOf(model.query) }
             var live by rememberSaveable { mutableStateOf(false) }
             val focus = LocalFocusManager.current
-            fun refresh() {
-                if (!ready || path.isBlank()) return
-                focus.clearFocus()
-                model.openPreview(path)
-            }
-            OutlinedTextField(path, { path = it }, label = { Text("HTML file or folder") },
-                singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { refresh() }))
+            val canPreview = ready && model.selected.isNotBlank() && word.isNotBlank()
             Row {
-                Button(::refresh, enabled = ready && path.isNotBlank()) { Text("刷新预览") }
-                TextButton({ live = !live }, enabled = path.isNotBlank()) { Text(if (live) "Stop live preview" else "Live preview") }
+                if (!fileMode) TextButton({ focus.clearFocus(); model.previewWord(word, true) }, enabled = canPreview) {
+                    Text("资源诊断")
+                }
+                TextButton({ fileMode = !fileMode; live = false; model.clearPreview() }, enabled = ready) {
+                    Text(if (fileMode) "预览词条" else "本地 HTML")
+                }
             }
-            LaunchedEffect(live, path) { while (live && path.isNotBlank()) { delay(1500); if (!model.busy) model.openPreview(path) } }
-            model.preview?.let { EntryView(it, Modifier.fillMaxWidth().weight(1f)) }
+            if (fileMode) {
+                fun refresh() {
+                    if (!ready || path.isBlank()) return
+                    focus.clearFocus()
+                    model.openPreview(path)
+                }
+                OutlinedTextField(path, { path = it }, label = { Text("HTML file or folder") },
+                    singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { refresh() }))
+                Row {
+                    Button(::refresh, enabled = ready && path.isNotBlank()) { Text("刷新预览") }
+                    TextButton({ live = !live }, enabled = path.isNotBlank()) { Text(if (live) "停止实时预览" else "实时预览") }
+                }
+            } else {
+                val name = books.firstOrNull { it.id == model.selected }?.name ?: "先在词库添加一部词典"
+                Text(name, style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(word, { word = it }, modifier = Modifier.weight(1f), label = { Text("词条") },
+                        singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { if (canPreview) { focus.clearFocus(); model.previewWord(word, false) } }))
+                    Button({ focus.clearFocus(); model.previewWord(word, false) }, enabled = canPreview) { Text("刷新") }
+                }
+            }
+            LaunchedEffect(fileMode, live, path) {
+                while (fileMode && live && path.isNotBlank()) { delay(1500); if (!model.busy) model.openPreview(path) }
+            }
+            model.preview?.let { EntryView(it, Modifier.fillMaxWidth().weight(1f), dictionaryEntry = !fileMode) }
+        }
+        "ClearHistory" -> {
+            val count = model.snapshot.rows("history").size
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("清空这台设备的浏览记录？", style = MaterialTheme.typography.titleMedium)
+                    Text("将移除全部浏览历史。已收藏的词条和笔记不会受影响。")
+                    listOf("范围" to "当前设备", "记录数" to "$count 条", "可恢复性" to "清空后不可恢复").forEach { (title, value) ->
+                        HorizontalDivider()
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(title)
+                            Text(value)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton({ model.page = "History" }, enabled = ready) { Text("保留记录") }
+                        Button(model::clearHistory, enabled = ready && count > 0) { Text("确认清空") }
+                    }
+                }
+            }
         }
         else -> {
             val rows = model.snapshot.rows(model.page.lowercase())
-            var confirm by remember { mutableStateOf(false) }
-            if (model.page == "History" && rows.isNotEmpty()) TextButton({ confirm = true }, enabled = ready) { Text("清空历史") }
-            if (confirm) AlertDialog(onDismissRequest = { confirm = false },
-                title = { Text("清空这台设备的浏览记录？") },
-                text = { Text("将移除当前设备的 ${rows.size} 条浏览记录。保留已收藏的词条和笔记。") },
-                confirmButton = { TextButton({ confirm = false; model.mutate("clearHistory") }) { Text("确认清空") } },
-                dismissButton = { TextButton({ confirm = false }) { Text("保留记录") } })
+            if (model.page == "History" && rows.isNotEmpty()) {
+                TextButton({ model.page = "ClearHistory" }, enabled = ready) { Text("清空历史") }
+            }
             if (rows.isEmpty()) Text("No " + model.page.lowercase() + " yet")
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 rows.forEach { row -> TextButton({ model.search(row.getString("dictionary"), row.getString("word")) }, enabled = ready) { Text(row.getString("word")) } }

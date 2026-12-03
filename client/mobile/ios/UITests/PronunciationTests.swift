@@ -126,7 +126,13 @@ final class PronunciationTests: XCTestCase {
       XCTAssertGreaterThan(frame.width, frame.height)
       XCTAssertLessThanOrEqual(picker.frame.maxX, frame.maxX)
     }
+    let pickerAdd = app.buttons["dictionary-picker-add"]
     picker.tap()
+    if isPad, !pickerAdd.waitForExistence(timeout: 4) {
+      XCTAssertTrue(picker.isHittable)
+      picker.tap()
+    }
+    XCTAssertTrue(pickerAdd.waitForExistence(timeout: 10), "The dictionary picker must open after rotation.")
     let localInPicker = app.buttons["Voices"]
     XCTAssertTrue(localInPicker.waitForExistence(timeout: 10))
     let online = app.buttons.matching(NSPredicate(
@@ -196,13 +202,15 @@ final class PronunciationTests: XCTestCase {
     XCTAssertTrue(app.webViews.firstMatch.staticTexts["Online greeting from Voices."].waitForExistence(timeout: 30))
     app.buttons["Favorite"].tap()
     XCTAssertTrue(app.buttons["Unfavorite"].waitForExistence(timeout: 10))
-    let history = isPad ? app.buttons["历史"].firstMatch : app.tabBars.buttons["历史"]
+    let history = isPad ? app.buttons["历史"].firstMatch : app.buttons["phone-tab-history"]
     history.tap()
     let clearHistory = app.buttons["清空历史"]
     XCTAssertTrue(clearHistory.waitForExistence(timeout: 10))
     clearHistory.tap()
     let keepHistory = app.buttons["保留记录"]
     XCTAssertTrue(keepHistory.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["当前设备"].exists)
+    XCTAssertTrue(app.staticTexts["记录数"].exists)
     saveScreenshot("\(device)-clear-history")
     keepHistory.tap()
     XCTAssertTrue(clearHistory.isHittable)
@@ -213,17 +221,22 @@ final class PronunciationTests: XCTestCase {
         saveScreenshot("iPad-\(page)")
       }
     } else {
-      app.tabBars.buttons["收藏"].tap()
+      app.buttons["phone-tab-favorites"].tap()
       saveScreenshot("iPhone-收藏")
-      app.tabBars.buttons["历史"].tap()
+      app.buttons["phone-tab-history"].tap()
       saveScreenshot("iPhone-历史")
-      app.tabBars.buttons["查词"].tap()
+      app.buttons["phone-tab-search"].tap()
       app.buttons["更多工具"].tap()
       app.buttons["设置"].tap()
     }
     let preferences = app.buttons["settings-reading"]
     XCTAssertTrue(preferences.waitForExistence(timeout: 10))
     saveScreenshot("\(device)-settings")
+    app.buttons["settings-connect"].tap()
+    XCTAssertTrue(app.textFields["dictionary-source-address"].waitForExistence(timeout: 10))
+    saveScreenshot("\(device)-settings-connect")
+    app.buttons["取消"].tap()
+    XCTAssertTrue(preferences.waitForExistence(timeout: 10))
     app.buttons["settings-appearance"].tap()
     XCTAssertTrue(app.buttons["预览夜间词条"].waitForExistence(timeout: 10))
     saveScreenshot("\(device)-appearance")
@@ -235,6 +248,7 @@ final class PronunciationTests: XCTestCase {
     preferences.tap()
     let reading = app.descendants(matching: .any)["reading-font-size"].firstMatch
     XCTAssertTrue(reading.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["reading-line-spacing"].exists)
     reading.tap()
     app.buttons["最大 · 22px"].tap()
     XCTAssertTrue(app.switches["显示双语例句"].exists)
@@ -249,7 +263,32 @@ final class PronunciationTests: XCTestCase {
       XCTAssertTrue(app.staticTexts["sidebar-dictionaries"].isHittable)
       saveScreenshot("iPad-more")
       app.buttons["开发预览"].tap()
-      XCTAssertTrue(app.textFields["HTML file or folder"].waitForExistence(timeout: 10))
+    } else {
+      app.buttons["phone-tab-search"].tap()
+      app.buttons["更多工具"].tap()
+      app.buttons["预览"].tap()
     }
+    let preview = app.textFields["preview-word"]
+    XCTAssertTrue(preview.waitForExistence(timeout: 10))
+    XCTAssertEqual(preview.value as? String, "hello")
+    app.buttons["preview-refresh"].tap()
+    XCTAssertTrue(app.webViews.firstMatch.staticTexts["Online greeting from Voices."].waitForExistence(timeout: 30))
+    saveScreenshot("\(device)-dictionary-preview")
+    app.buttons["资源诊断"].tap()
+    XCTAssertTrue(app.webViews.firstMatch.staticTexts["当前词条未报告资源错误。"].waitForExistence(timeout: 15))
+    saveScreenshot("\(device)-preview-diagnostics")
+    app.buttons["本地 HTML"].tap()
+    XCTAssertTrue(app.textFields["HTML file or folder"].waitForExistence(timeout: 10))
+    if isPad {
+      app.buttons["设置"].firstMatch.tap()
+    } else {
+      app.buttons["phone-tab-search"].tap()
+      app.buttons["更多工具"].tap()
+      app.buttons["设置"].tap()
+    }
+    app.buttons["settings-appearance"].tap()
+    app.buttons["预览夜间词条"].tap()
+    XCTAssertTrue(app.webViews.firstMatch.staticTexts["Online greeting from Voices."].waitForExistence(timeout: 30))
+    saveScreenshot("\(device)-night")
   }
 }

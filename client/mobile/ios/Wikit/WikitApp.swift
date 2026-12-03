@@ -21,16 +21,23 @@ struct WikitApp: App {
 @MainActor
 struct EntryView: UIViewRepresentable {
   let document: Document
+  @Environment(\.colorScheme) private var colorScheme
   @MainActor final class Coordinator {
     let viewer = ZebkitViewer()
     var current: Document?
+    var colorScheme: ColorScheme?
   }
   func makeCoordinator() -> Coordinator { Coordinator() }
   func makeUIView(context: Context) -> WKWebView { context.coordinator.viewer.webView }
   func updateUIView(_ view: WKWebView, context: Context) {
-    guard context.coordinator.current != document else { return }
+    guard context.coordinator.current != document || context.coordinator.colorScheme != colorScheme else { return }
     context.coordinator.current = document
-    view.loadHTMLString(document.html, baseURL: URL(string: document.baseUrl))
+    context.coordinator.colorScheme = colorScheme
+    let media = colorScheme == .dark ? "all" : "not all"
+    let html = document.html.replacingOccurrences(
+      of: #"id="wikit-night" media="(prefers-color-scheme: dark)""#,
+      with: #"id="wikit-night" media="\#(media)""#)
+    view.loadHTMLString(html, baseURL: URL(string: document.baseUrl))
   }
 }
 
@@ -38,14 +45,16 @@ struct EntryView: UIViewRepresentable {
 struct ReaderView: View {
   @ObservedObject var reader: Reader
   @State private var source = ""
+  @State private var sourceReturn = Page.addSource
   @State private var previewPath = ""
+  @State private var previewWord = ""
+  @State private var previewLocalFile = false
   @State private var livePreview = false
   @State private var pickingFile = false
   @State private var importFiles: [URL] = []
   @State private var choosingDictionary = false
   @State private var removeIndex: Int?
   @State private var confirmingDictionaryRemoval = false
-  @State private var clearHistory = false
   @State private var started = false
   @FocusState private var editingQuery: Bool
 
@@ -56,11 +65,11 @@ struct ReaderView: View {
     .readingPreferences, .appearance, .about, .importFile, .download, .connect, .importProgress, .importSuccess, .importError
   ]
 
-  private var tab: Binding<Page> {
-    Binding(
-      get: { libraryDestinations.contains(reader.page) ? .library : reader.page },
-      set: { reader.page = $0 == .library ? libraryPage : $0 })
+  private var phoneSelection: Page {
+    if reader.page == .clearHistory { return .history }
+    return libraryDestinations.contains(reader.page) ? .library : reader.page
   }
+
   var body: some View {
     Group {
       if sizeClass == .regular {
@@ -89,20 +98,9 @@ struct ReaderView: View {
           }
         }
       } else {
-        TabView(selection: tab) {
-          ForEach([Page.search, .favorites, .history, .library], id: \.self) { destination in
-            NavigationView { content(destination == .library ? libraryPage : destination) }
-              .navigationViewStyle(.stack)
-              .tabItem {
-                Label(
-                  destination.rawValue,
-                  systemImage: [
-                    Page.search: "magnifyingglass", .favorites: "star", .history: "clock",
-                    .library: "books.vertical",
-                  ][destination]!)
-              }.tag(destination)
-          }
-        }
+        NavigationView { content(reader.page) }
+          .navigationViewStyle(.stack)
+          .safeAreaInset(edge: .bottom, spacing: 0) { phoneNavigation }
       }
     }
     .tint(FolioColors.accent)
@@ -119,13 +117,45 @@ struct ReaderView: View {
         reader.start()
       }
     }
-    .task(id: livePreview && reader.page == .preview ? previewPath : "") {
-      guard livePreview, reader.page == .preview, !previewPath.isEmpty else { return }
+    .task(id: previewLocalFile && livePreview && reader.page == .preview ? previewPath : "") {
+      guard previewLocalFile, livePreview, reader.page == .preview, !previewPath.isEmpty else { return }
       while !Task.isCancelled {
         do { try await Task.sleep(nanoseconds: 1_500_000_000) } catch { return }
         reader.run { try await reader.openPreview(previewPath) }
       }
     }
+  }
+
+  private var phoneNavigation: some View {
+    HStack(spacing: 0) {
+      phoneTab(.search, icon: "magnifyingglass", identifier: "search")
+      phoneTab(.favorites, icon: "bookmark", identifier: "favorites")
+      phoneTab(.history, icon: "clock.arrow.circlepath", identifier: "history")
+      phoneTab(.library, icon: "books.vertical", identifier: "library")
+    }
+    .padding(.horizontal, 10)
+    .background(FolioColors.paper.ignoresSafeArea(edges: .bottom))
+    .overlay(alignment: .top) { Rectangle().fill(FolioColors.line).frame(height: 1) }
+  }
+
+  private func phoneTab(_ page: Page, icon: String, identifier: String) -> some View {
+    let selected = phoneSelection == page
+    return Button {
+      editingQuery = false
+      reader.page = page == .library ? libraryPage : page
+    } label: {
+      VStack(spacing: 4) {
+        Image(systemName: icon).font(.system(size: 18))
+        Text(page.rawValue).font(.caption2)
+      }
+      .frame(maxWidth: .infinity, minHeight: 48)
+      .contentShape(Rectangle())
+      .foregroundStyle(selected ? FolioColors.accent : FolioColors.dim)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(page.rawValue)
+    .accessibilityIdentifier("phone-tab-\(identifier)")
+    .accessibilityAddTraits(selected ? .isSelected : [])
   }
 
   private func content(_ destination: Page) -> some View {
@@ -163,6 +193,7 @@ struct ReaderView: View {
       case .importFile, .download, .connect: sourceForm(destination)
       case .importProgress, .importSuccess, .importError: importFlow(destination)
       case .favorites, .history: bookmarks(destination)
+      case .clearHistory: clearHistoryPage
       case .notes, .noteDetail, .noteEditor, .legacyNotes, .readingPreferences:
         FolioReadingPages(reader: reader)
       case .settings:
@@ -172,11 +203,7 @@ struct ReaderView: View {
       case .about: about
       case .more: moreTools
       case .preview:
-        TextField("HTML file or folder", text: $previewPath).textFieldStyle(.roundedBorder)
-        Button("刷新预览") { reader.run { try await reader.openPreview(previewPath) } }
-          .disabled(previewPath.isEmpty)
-        Toggle("Live preview", isOn: $livePreview)
-        if let document = reader.preview { EntryView(document: document) }
+        previewPage
       }
       if destination != .search || (reader.entry?.count ?? 0) == 0 { Spacer(minLength: 0) }
     }
@@ -194,6 +221,44 @@ struct ReaderView: View {
         Button("完成") { reader.page = .library }
       }
     }
+  }
+
+  private var previewPage: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        pageHeading(previewLocalFile ? "本地 HTML 预览" : "词典实时预览")
+        if !previewLocalFile {
+          Button("资源诊断") { reader.run { try await reader.previewWord(previewWord, diagnostics: true) } }
+            .disabled(reader.selected.isEmpty || previewWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        Button(previewLocalFile ? "预览词条" : "本地 HTML") {
+          previewLocalFile.toggle()
+          livePreview = false
+          reader.preview = nil
+          reader.message = ""
+        }
+      }
+      if previewLocalFile {
+        TextField("HTML file or folder", text: $previewPath).textFieldStyle(.roundedBorder)
+        Button("刷新预览") { reader.run { try await reader.openPreview(previewPath) } }
+          .disabled(previewPath.isEmpty)
+        Toggle("实时预览", isOn: $livePreview)
+      } else {
+        Text(reader.catalog.dictionaries.first(where: { $0.id == reader.selected })?.name ?? "先在词库添加一部词典")
+          .font(.caption).foregroundStyle(FolioColors.dim)
+        HStack {
+          TextField("词条", text: $previewWord).textFieldStyle(.roundedBorder)
+            .accessibilityIdentifier("preview-word")
+            .onSubmit { if !reader.selected.isEmpty { reader.run { try await reader.previewWord(previewWord, diagnostics: false) } } }
+          Button("刷新") { reader.run { try await reader.previewWord(previewWord, diagnostics: false) } }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("preview-refresh")
+            .disabled(reader.selected.isEmpty || previewWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+      }
+      if let document = reader.preview { EntryView(document: document) }
+    }
+    .onAppear { if previewWord.isEmpty { previewWord = reader.query } }
   }
 
   @ViewBuilder private var search: some View {
@@ -513,6 +578,7 @@ struct ReaderView: View {
           if let server = details.server { metadataRow("服务器", server) }
           if let filename = details.filename { metadataRow("词典文件", filename) }
           if let format = details.format { metadataRow("格式", format) }
+          metadataRow("语言", details.language ?? "未标注")
           if !details.companions.isEmpty { metadataRow("配套文件", details.companions.joined(separator: "、")) }
           HStack {
             Button("返回词库") { reader.page = .library }
@@ -548,15 +614,16 @@ struct ReaderView: View {
     VStack(spacing: 10) {
       if sizeClass == .regular { pageHeading("添加词典") }
       settingsRow("导入本地文件", "选择词典主文件、MDD 和外挂音频") {
+        sourceReturn = .addSource
         reader.page = .importFile
       }.accessibilityIdentifier("source-local")
       settingsRow("从网址下载", "保存到设备，可离线使用") {
         source = ""
+        sourceReturn = .addSource
         reader.page = .download
       }.accessibilityIdentifier("source-download")
       settingsRow("连接在线词典", "使用 Wikit 服务器查词") {
-        source = ""
-        reader.page = .connect
+        openServerConnection(returningTo: .addSource)
       }.accessibilityIdentifier("source-connect")
       Button("返回词库") { reader.page = .library }
     }
@@ -593,7 +660,7 @@ struct ReaderView: View {
         .buttonStyle(.borderedProminent)
         .disabled(reader.busy || source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
-      Button("取消") { reader.page = .addSource }.foregroundStyle(FolioColors.dim)
+      Button("取消") { reader.page = sourceReturn }.foregroundStyle(FolioColors.dim)
     }
     .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
       switch result {
@@ -601,6 +668,12 @@ struct ReaderView: View {
       case .failure(let error): reader.message = error.localizedDescription
       }
     }
+  }
+
+  private func openServerConnection(returningTo page: Page) {
+    source = ""
+    sourceReturn = page
+    reader.page = .connect
   }
 
   private func startFileImport() {
@@ -620,7 +693,7 @@ struct ReaderView: View {
         try await reader.importDictionary(action, ["source": address])
       } else {
         try await reader.mutate(action, ["source": address])
-        reader.page = .library
+        reader.page = sourceReturn == .settings ? .settings : .library
       }
       source = ""
     }
@@ -695,7 +768,8 @@ struct ReaderView: View {
           .accessibilityIdentifier("settings-appearance")
         settingsRow("阅读偏好", "字号、行间距与词典样式", action: reader.openReadingPreferences)
           .accessibilityIdentifier("settings-reading")
-        settingsRow("服务器连接", "管理远程词典来源") { reader.page = .library }
+        settingsRow("服务器连接", "管理远程词典来源") { openServerConnection(returningTo: .settings) }
+          .accessibilityIdentifier("settings-connect")
         settingsRow("关于 Wikit", "版本、协议与项目说明") { reader.page = .about }
           .accessibilityIdentifier("settings-about")
       }
@@ -814,16 +888,8 @@ struct ReaderView: View {
       if sizeClass == .regular { pageHeading(destination.rawValue) }
       Spacer()
       if history && !items.isEmpty {
-        Button("清空历史", role: .destructive) { clearHistory = true }
+        Button("清空历史", role: .destructive) { reader.page = .clearHistory }
           .buttonStyle(.bordered)
-          .alert("清空这台设备的浏览记录？", isPresented: $clearHistory) {
-            Button("确认清空", role: .destructive) {
-              reader.run { try await reader.mutate("clearHistory") }
-            }
-            Button("保留记录", role: .cancel) {}
-          } message: {
-            Text("将移除当前设备的 \(items.count) 条浏览记录。保留已收藏的词条和笔记。")
-          }
       }
     }
     if items.isEmpty {
@@ -854,6 +920,33 @@ struct ReaderView: View {
         }
       }
       .listStyle(.plain)
+    }
+  }
+
+  private var clearHistoryPage: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      if sizeClass == .regular { pageHeading(Page.clearHistory.rawValue) }
+      VStack(alignment: .leading, spacing: 13) {
+        Text("清空这台设备的浏览记录？").font(.title3.weight(.semibold))
+        Text("将移除全部浏览历史。已收藏的词条和笔记不会受影响。")
+          .foregroundStyle(FolioColors.dim)
+        metadataRow("范围", "当前设备")
+        metadataRow("记录数", "\(reader.catalog.history.count) 条")
+        metadataRow("可恢复性", "清空后不可恢复")
+        HStack {
+          Button("保留记录") { reader.page = .history }.buttonStyle(.bordered)
+          Button("确认清空", role: .destructive) {
+            reader.run {
+              try await reader.mutate("clearHistory")
+              reader.page = .history
+            }
+          }.buttonStyle(.borderedProminent)
+            .disabled(reader.catalog.history.isEmpty)
+        }
+      }
+      .padding(16)
+      .background(FolioColors.paper, in: RoundedRectangle(cornerRadius: 8))
+      .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(FolioColors.line))
     }
   }
 }

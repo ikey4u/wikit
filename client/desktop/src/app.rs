@@ -164,6 +164,8 @@ pub struct Wikit {
     dictionary_picker: Entity<SelectState<SearchableVec<DictionaryChoice>>>,
     source: Entity<InputState>,
     preview_path: Entity<InputState>,
+    preview_word: Entity<InputState>,
+    preview_local_file: bool,
     notes: Entity<TextareaState>,
     notes_ready: bool,
     note_page: reading::NotePage,
@@ -223,6 +225,7 @@ impl Wikit {
         let preview_path = cx.new(|cx| {
             InputState::new(window, cx).placeholder("HTML file or folder containing index.html")
         });
+        let preview_word = cx.new(|cx| InputState::new(window, cx).placeholder("输入要预览的词"));
         let notes =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("Write an example or a note…"));
         let note_title = cx.new(|cx| InputState::new(window, cx).placeholder("标题"));
@@ -241,6 +244,12 @@ impl Wikit {
         cx.subscribe_in(&preview_path, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.preview(window, cx);
+            }
+        })
+        .detach();
+        cx.subscribe_in(&preview_word, window, |this, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.preview_lookup(false, window, cx);
             }
         })
         .detach();
@@ -310,6 +319,8 @@ impl Wikit {
             dictionary_picker,
             source,
             preview_path,
+            preview_word,
+            preview_local_file: false,
             notes,
             notes_ready: false,
             note_page: reading::NotePage::Directory,
@@ -837,6 +848,44 @@ impl Wikit {
                 this.preview = Some(preview);
             },
         );
+    }
+
+    fn preview_lookup(&mut self, diagnostics: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.preview_word.read(cx).value();
+        let word = input.trim();
+        if word.is_empty() || self.selected.is_empty() {
+            return;
+        }
+        self.request::<HtmlPage>(
+            Request::PreviewLookup {
+                dictionary: self.selected.clone(),
+                word: word.into(),
+                diagnostics,
+            },
+            window,
+            cx,
+            |this, preview, _, _| {
+                if this.page == Page::Preview {
+                    this.show_html(&preview.html, &preview.base_url);
+                }
+                this.preview = Some(preview);
+            },
+        );
+    }
+
+    fn toggle_preview_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.preview_local_file = !self.preview_local_file;
+        self.live_preview = None;
+        self.preview = None;
+        self.error.clear();
+        if self.preview_local_file {
+            self.preview_path
+                .update(cx, |input, cx| input.focus(window, cx));
+        } else {
+            self.preview_word
+                .update(cx, |input, cx| input.focus(window, cx));
+        }
+        cx.notify();
     }
 
     fn browser_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {

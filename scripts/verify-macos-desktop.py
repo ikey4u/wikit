@@ -10,7 +10,7 @@ import time
 from PIL import Image
 
 from desktop_lookup_artwork import contains_artwork
-from desktop_review_pages import capture_reading_routes, capture_routes, seed_notes
+from desktop_review_pages import capture_reading_routes, capture_routes, dictionary_remove_button, seed_notes
 
 
 WINDOW_QUERY = r"""
@@ -128,10 +128,14 @@ def capture_pages(locator, pid, window, entry, output, work, fixture, removal_on
     try:
         if removal_only:
             output.mkdir(parents=True, exist_ok=True)
-            for x, y in [(60, 320), (width - 66, 205), (width - 59, 347)]:
+            for x, y in [(60, 320), (width - 66, 205)]:
                 if not click(x, y):
                     raise RuntimeError("The Wikit window lost focus before opening the removal prompt")
                 time.sleep(0.8)
+            button = dictionary_remove_button(screenshot(), (width, height))
+            if button is None or not click(*button):
+                raise RuntimeError("Could not locate the macOS dictionary removal action")
+            time.sleep(0.8)
             confirmation = screenshot()
             if confirmation is None:
                 raise RuntimeError("Could not capture the macOS removal prompt")

@@ -5,6 +5,7 @@ enum Page: String, CaseIterable {
   case search = "查词"
   case favorites = "收藏"
   case history = "历史"
+  case clearHistory = "清空历史确认"
   case notes = "笔记"
   case noteDetail = "词条笔记"
   case noteEditor = "编辑笔记"
@@ -246,5 +247,9 @@ final class Reader: ObservableObject {
 
   func openPreview(_ path: String) async throws {
     preview = try await call("preview", ["path": path], as: Document.self)
+  }
+
+  func previewWord(_ word: String, diagnostics: Bool) async throws {
+    preview = try await call("previewLookup", ["dictionary": selected, "word": word, "diagnostics": diagnostics], as: Document.self)
   }
 }

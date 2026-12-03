@@ -52,6 +52,7 @@ internal fun DictionaryDetailsPage(model: ReaderModel, ready: Boolean) {
         DetailRow("来源", if (online) "在线服务器" else "本机文件")
         if (online) DetailRow("服务器", details.getString("server"))
         if (!details.isNull("filename")) DetailRow("词典文件", details.getString("filename"))
+        DetailRow("语言", if (details.isNull("language")) "未标注" else details.getString("language"))
         if (!details.isNull("format")) DetailRow("格式", details.getString("format"))
         val companions = details.getJSONArray("companions")
         if (companions.length() > 0) {
@@ -224,7 +225,7 @@ internal fun DictionarySourcePage(model: ReaderModel, ready: Boolean) {
             }
         }
         val selecting = model.page == "AddSource"
-        TextButton({ model.page = if (selecting) "Library" else "AddSource" }) {
+        TextButton({ if (selecting) model.page = "Library" else model.cancelSource() }) {
             Text(if (selecting) "返回词库" else "取消")
         }
     }

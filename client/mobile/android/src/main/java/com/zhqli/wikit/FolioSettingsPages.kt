@@ -20,7 +20,7 @@ internal fun FolioSettingsPages(model: ReaderModel) {
             "Settings" -> {
                 SettingsRow("外观与主题", "跟随系统、浅色、深色") { model.page = "Appearance" }
                 SettingsRow("阅读偏好", "字号、行距与词典样式", model::editReadingPreferences)
-                SettingsRow("服务器连接", "管理远程词典来源") { model.page = "Library" }
+                SettingsRow("服务器连接", "管理远程词典来源") { model.openSource("Connect", returnPage = "Settings") }
                 SettingsRow("关于 Wikit", "版本、协议与项目说明") { model.page = "About" }
             }
             "Appearance" -> {

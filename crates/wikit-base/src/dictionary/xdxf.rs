@@ -84,7 +84,13 @@ fn keys(node: Node<'_, '_>) -> Result<Vec<String>> {
     }
     Ok(words)
 }
-pub(super) fn open(path: &Path) -> Result<(String, Entries)> {
+pub(super) struct Opened {
+    pub name: String,
+    pub entries: Entries,
+    pub language: Option<String>,
+}
+
+pub(super) fn open(path: &Path) -> Result<Opened> {
     let raw = String::from_utf8(read_file(path)?)?;
     let doc = Document::parse_with_options(
         raw.trim_start_matches('\u{feff}'),
@@ -96,6 +102,12 @@ pub(super) fn open(path: &Path) -> Result<(String, Entries)> {
     )?;
     let root = doc.root_element();
     ensure!(root.has_tag_name("xdxf"), "Invalid XDXF document");
+    let language = root
+        .attribute("lang_from")
+        .zip(root.attribute("lang_to"))
+        .map(|(from, to)| (from.trim(), to.trim()))
+        .filter(|(from, to)| !from.is_empty() && !to.is_empty())
+        .map(|(from, to)| format!("{from} → {to}"));
     let name = root
         .descendants()
         .find(|n| n.has_tag_name("full_title") || n.has_tag_name("full_name"))
@@ -132,5 +144,9 @@ pub(super) fn open(path: &Path) -> Result<(String, Entries)> {
         .0
         .first_key_value()
         .context("XDXF contains no indexed articles")?;
-    Ok((name, entries))
+    Ok(Opened {
+        name,
+        entries,
+        language,
+    })
 }

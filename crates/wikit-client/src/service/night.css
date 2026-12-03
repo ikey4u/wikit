@@ -1,0 +1,26 @@
+:root {
+  color-scheme: dark;
+  --wikit-paper: #1c211e;
+  --wikit-ink: #e8eadf;
+  --wikit-link: #bdd6b6;
+  --wikit-rule: #3e4940;
+}
+
+/* The reader supplies the page surface even when a dictionary ships a light theme. */
+:root, :root body, :root body > article {
+  background-color: var(--wikit-paper) !important;
+  background-image: none !important;
+  color: var(--wikit-ink) !important;
+}
+
+:root body > article + article {
+  border-top-color: var(--wikit-rule);
+}
+
+:root article :where(h1, h2, h3, h4, h5, h6, p, li, dt, dd, blockquote) {
+  color: var(--wikit-ink) !important;
+}
+
+:root article a {
+  color: var(--wikit-link) !important;
+}
