@@ -385,7 +385,7 @@ impl Wikit {
                     .gap(px(10.))
                     .child(
                         Button::new("cancel-reading").label("取消").on_click(
-                            cx.listener(|this, _, _, cx| this.navigate(Page::Library, cx)),
+                            cx.listener(|this, _, _, cx| this.navigate(Page::Settings, cx)),
                         ),
                     )
                     .child(
@@ -400,7 +400,7 @@ impl Wikit {
                                     },
                                     window,
                                     cx,
-                                    |this, _, _, cx| this.navigate(Page::Library, cx),
+                                    |this, _, _, cx| this.navigate(Page::Settings, cx),
                                 );
                             })),
                     ),

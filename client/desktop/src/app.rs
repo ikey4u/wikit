@@ -1,4 +1,5 @@
 mod reading;
+mod settings;
 mod ui;
 
 use crate::browser::Browser;
@@ -39,6 +40,9 @@ enum Page {
     Notes,
     Library,
     Preview,
+    Settings,
+    Appearance,
+    About,
     ReadingPreferences,
 }
 impl Page {
@@ -58,6 +62,9 @@ impl Page {
             Self::Notes => "笔记",
             Self::Library => "词库",
             Self::Preview => "预览",
+            Self::Settings => "设置",
+            Self::Appearance => "外观",
+            Self::About => "关于与版本",
             Self::ReadingPreferences => "阅读偏好",
         }
     }

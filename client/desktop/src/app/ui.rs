@@ -22,6 +22,7 @@ impl Page {
             Self::Notes => IconName::FileText,
             Self::Library => IconName::FolderClosed,
             Self::Preview => IconName::SquareTerminal,
+            Self::Settings | Self::Appearance | Self::About => IconName::Settings,
             Self::ReadingPreferences => IconName::BookOpen,
         }
     }
@@ -80,7 +81,7 @@ impl Wikit {
         }
         let mut tools = v_flex().gap(px(2.));
         tools = tools.child(self.nav_item(Page::Preview, compact, cx));
-        tools = tools.child(self.nav_item(Page::ReadingPreferences, compact, cx));
+        tools = tools.child(self.nav_item(Page::Settings, compact, cx));
         v_flex()
             .w(px(if compact { 60. } else { design::SIDEBAR }))
             .flex_shrink_0()
@@ -215,8 +216,13 @@ impl Wikit {
 
     fn nav_item(&self, page: Page, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::get(cx);
-        let active =
-            self.page == page || (page == Page::History && self.page == Page::ClearHistory);
+        let active = self.page == page
+            || (page == Page::History && self.page == Page::ClearHistory)
+            || (page == Page::Settings
+                && matches!(
+                    self.page,
+                    Page::Appearance | Page::About | Page::ReadingPreferences
+                ));
         let count = match page {
             Page::Favorites => self.data.favorites.len(),
             Page::History => self.data.history.len(),
@@ -1295,6 +1301,7 @@ impl Render for Wikit {
             Page::Notes => self.notes_page(cx),
             Page::Library => self.library(cx),
             Page::Preview => self.preview_page(cx),
+            Page::Settings | Page::Appearance | Page::About => self.settings_page(cx),
             Page::ReadingPreferences => self.reading_preferences(cx),
         };
         let content = v_flex()
