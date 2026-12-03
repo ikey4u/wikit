@@ -41,6 +41,7 @@ struct ReaderView: View {
   @State private var previewPath = ""
   @State private var livePreview = false
   @State private var pickingFile = false
+  @State private var importFiles: [URL] = []
   @State private var choosingDictionary = false
   @State private var removeIndex: Int?
   @State private var confirmingDictionaryRemoval = false
@@ -52,7 +53,7 @@ struct ReaderView: View {
   @State private var libraryPage = Page.library
   private let libraryDestinations: [Page] = [
     .library, .dictionary, .addSource, .notes, .noteDetail, .noteEditor, .legacyNotes, .preview, .settings,
-    .readingPreferences, .appearance, .about, .importProgress, .importSuccess, .importError
+    .readingPreferences, .appearance, .about, .importFile, .download, .connect, .importProgress, .importSuccess, .importError
   ]
 
   private var tab: Binding<Page> {
@@ -158,7 +159,8 @@ struct ReaderView: View {
       case .search: search
       case .library: library
       case .dictionary: dictionaryDetails
-      case .addSource: sourceForm
+      case .addSource: sourceOptions
+      case .importFile, .download, .connect: sourceForm(destination)
       case .importProgress, .importSuccess, .importError: importFlow(destination)
       case .favorites, .history: bookmarks(destination)
       case .notes, .noteDetail, .noteEditor, .legacyNotes, .readingPreferences:
@@ -184,7 +186,7 @@ struct ReaderView: View {
     .navigationTitle(destination.rawValue)
     .navigationBarHidden(sizeClass == .compact && [
       .search, .dictionary, .appearance, .about, .noteDetail, .noteEditor, .legacyNotes, .readingPreferences,
-      .importProgress, .importSuccess, .importError,
+      .importFile, .download, .connect, .importProgress, .importSuccess, .importError,
     ].contains(destination))
     .toolbar {
       if [.addSource, .notes, .preview, .settings].contains(destination) {
@@ -541,34 +543,72 @@ struct ReaderView: View {
     }
   }
 
-  private var sourceForm: some View {
-    VStack(alignment: .leading, spacing: 16) {
+  private var sourceOptions: some View {
+    VStack(spacing: 10) {
       if sizeClass == .regular { pageHeading("添加词典") }
-      Button { pickingFile = true } label: {
-        Label("导入本地文件", systemImage: "folder")
+      settingsRow("导入本地文件", "选择词典主文件、MDD 和外挂音频") {
+        reader.page = .importFile
+      }.accessibilityIdentifier("source-local")
+      settingsRow("从网址下载", "保存到设备，可离线使用") {
+        source = ""
+        reader.page = .download
+      }.accessibilityIdentifier("source-download")
+      settingsRow("连接在线词典", "使用 Wikit 服务器查词") {
+        source = ""
+        reader.page = .connect
+      }.accessibilityIdentifier("source-connect")
+      Button("返回词库") { reader.page = .library }
+    }
+  }
+
+  private func sourceForm(_ page: Page) -> some View {
+    let local = page == .importFile
+    let online = page == .connect
+    return VStack(alignment: .leading, spacing: 16) {
+      pageHeading(page.rawValue)
+      if local {
+        Button { pickingFile = true } label: {
+          Label("选择词典文件", systemImage: "folder")
+        }.buttonStyle(.bordered)
+        Text("Wikit、MDX、StarDict、DICT、XDXF，可同时选择配套文件。")
+          .font(.footnote).foregroundStyle(FolioColors.dim)
+        ForEach(importFiles, id: \.self) { file in
+          Label(file.lastPathComponent, systemImage: "doc")
+        }
+        Button("开始导入") { startFileImport() }
+          .buttonStyle(.borderedProminent)
+          .disabled(importFiles.isEmpty || reader.busy)
+      } else {
+        TextField(online ? "Wikit 服务地址" : "词典文件地址", text: $source)
+          .textInputAutocapitalization(.never).autocorrectionDisabled()
+          .textFieldStyle(.roundedBorder)
+          .accessibilityIdentifier("dictionary-source-address")
+        Text(online ? "查词时从服务器读取释义与发音。" : "配套文件应与词典放在同一服务器目录。")
+          .font(.footnote).foregroundStyle(FolioColors.dim)
+        Button(online ? "连接服务器" : "开始下载") {
+          addSource(online ? "addSource" : "import")
+        }
+        .accessibilityIdentifier(online ? "connect-dictionary" : "download-dictionary")
+        .buttonStyle(.borderedProminent)
+        .disabled(reader.busy || source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
-      .buttonStyle(.bordered)
-      Text("可一并选择词典主文件、MDD 和外挂音频。")
-        .font(.footnote).foregroundStyle(FolioColors.dim)
-      TextField("词典文件网址或服务器地址", text: $source)
-        .textInputAutocapitalization(.never).autocorrectionDisabled()
-        .textFieldStyle(.roundedBorder)
-      HStack {
-        Button("从网址下载") { addSource("import") }
-          .accessibilityIdentifier("download-dictionary")
-        Button("连接在线词典") { addSource("addSource") }
-      }
-      .buttonStyle(.bordered)
-      .disabled(source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-      Button("返回词库") { reader.page = .library }.foregroundStyle(FolioColors.dim)
+      Button("取消") { reader.page = .addSource }.foregroundStyle(FolioColors.dim)
     }
     .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
-      reader.run {
-        let files = try result.get()
-        let scoped = files.filter { $0.startAccessingSecurityScopedResource() }
-        defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
-        try await reader.importDictionary("importFiles", ["paths": files.map { $0.path }])
+      switch result {
+      case .success(let files): importFiles = files
+      case .failure(let error): reader.message = error.localizedDescription
       }
+    }
+  }
+
+  private func startFileImport() {
+    let files = importFiles
+    reader.run {
+      let scoped = files.filter { $0.startAccessingSecurityScopedResource() }
+      defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
+      try await reader.importDictionary("importFiles", ["paths": files.map { $0.path }])
+      importFiles = []
     }
   }
 
@@ -612,7 +652,7 @@ struct ReaderView: View {
       } else {
         Text("无法导入词典").font(.headline)
         if !reader.message.isEmpty { Text(reader.message).foregroundStyle(FolioColors.dim) }
-        Button("重新导入") { reader.page = .addSource }.buttonStyle(.borderedProminent)
+        Button("重新导入", action: reader.retryImport).buttonStyle(.borderedProminent)
         Button("返回词库") { reader.page = .library }
       }
     }

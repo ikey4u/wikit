@@ -1,5 +1,7 @@
 package com.zhqli.wikit
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -126,9 +128,62 @@ internal fun ImportFlow(model: ReaderModel, ready: Boolean) {
             "ImportError" -> {
                 Text("无法导入词典", style = MaterialTheme.typography.titleLarge)
                 Text(model.message, color = MaterialTheme.colorScheme.error)
-                Button({ model.page = "Library" }, enabled = ready) { Text("重新导入") }
+                Button(model::retryImport, enabled = ready) { Text("重新导入") }
             }
         }
         TextButton({ model.page = "Library" }) { Text("返回词库") }
+    }
+}
+
+@Composable
+internal fun DictionarySourcePage(model: ReaderModel, ready: Boolean) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files ->
+        if (files.isNotEmpty()) model.prepareImport(files)
+    }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        when (model.page) {
+            "AddSource" -> {
+                for ((page, title, description) in listOf(
+                    Triple("ImportFile", "导入本地文件", "选择词典主文件、MDD 和外挂音频"),
+                    Triple("Download", "从网址下载", "保存到设备，可离线使用"),
+                    Triple("Connect", "连接在线词典", "使用 Wikit 服务器查词")
+                )) {
+                    OutlinedCard(onClick = { model.openSource(page) }, enabled = ready,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(title, fontWeight = FontWeight.SemiBold)
+                            Text(description, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+            "ImportFile" -> {
+                OutlinedButton({ picker.launch(arrayOf("*/*")) }, enabled = ready) { Text("选择词典文件") }
+                Text("Wikit、MDX、StarDict、DICT、XDXF，可同时选择配套文件。",
+                    style = MaterialTheme.typography.bodySmall)
+                model.importNames.forEach { Text(it) }
+                Button(model::importPrepared, enabled = ready && model.importNames.isNotEmpty()) { Text("开始导入") }
+            }
+            "Download", "Connect" -> {
+                val online = model.page == "Connect"
+                OutlinedTextField(model.importAddress, { model.importAddress = it }, Modifier.fillMaxWidth(),
+                    enabled = ready, singleLine = true,
+                    label = { Text(if (online) "Wikit 服务地址" else "词典文件地址") })
+                Text(if (online) "查词时从服务器读取释义与发音。" else "配套文件应与词典放在同一服务器目录。",
+                    style = MaterialTheme.typography.bodySmall)
+                Button({
+                    val address = model.importAddress.trim()
+                    if (online) model.connect(address) else model.importFrom(address)
+                }, enabled = ready && model.importAddress.isNotBlank()) {
+                    Text(if (online) "连接服务器" else "开始下载")
+                }
+            }
+        }
+        val selecting = model.page == "AddSource"
+        TextButton({ model.page = if (selecting) "Library" else "AddSource" }) {
+            Text(if (selecting) "返回词库" else "取消")
+        }
     }
 }

@@ -136,7 +136,19 @@ class LookupTest {
             }
             compose.setContent { Reader(reader) }
             compose.waitUntil(30000) { !reader.busy }
-            compose.runOnUiThread { reader.importFiles(selected) }
+            compose.onNodeWithText("添加词典").performClick()
+            compose.onNodeWithText("从网址下载").performClick()
+            compose.onNodeWithText("开始下载").assertIsNotEnabled()
+            compose.onNodeWithText("取消").performClick()
+            compose.onNodeWithText("连接在线词典").performClick()
+            compose.onNodeWithText("连接服务器").assertIsNotEnabled()
+            compose.onNodeWithText("取消").performClick()
+            compose.onNodeWithText("导入本地文件").performClick()
+            compose.onNodeWithText("开始导入").assertIsNotEnabled()
+            compose.runOnUiThread { reader.prepareImport(selected) }
+            compose.waitUntil(30000) { !reader.busy }
+            compose.onNodeWithText("$stem.index").assertExists()
+            compose.onNodeWithText("开始导入").performClick()
             compose.waitUntil(30000) { !reader.busy }
             val book = reader.snapshot.rows("dictionaries").single { it.getString("name") == stem }
             compose.onNodeWithText("$stem 已就绪").assertExists()

@@ -22,6 +22,10 @@ impl Page {
             Self::Notes => IconName::FileText,
             Self::Library
             | Self::DictionaryDetails
+            | Self::AddSource
+            | Self::ImportFile
+            | Self::Download
+            | Self::Connect
             | Self::ImportProgress
             | Self::ImportSuccess
             | Self::ImportError => IconName::FolderClosed,
@@ -213,7 +217,7 @@ impl Wikit {
                             .child(icon(IconName::Plus, 15.))
                             .child("添加词典"),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.navigate(Page::Library, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.navigate(Page::AddSource, cx))),
             )
             .into_any_element()
     }
@@ -226,6 +230,10 @@ impl Wikit {
                 && matches!(
                     self.page,
                     Page::DictionaryDetails
+                        | Page::AddSource
+                        | Page::ImportFile
+                        | Page::Download
+                        | Page::Connect
                         | Page::ImportProgress
                         | Page::ImportSuccess
                         | Page::ImportError
@@ -403,7 +411,7 @@ impl Wikit {
                 .h(px(36.))
                 .px(px(16.))
                 .disabled(self.busy)
-                .on_click(cx.listener(|this, _, _, cx| this.navigate(Page::Library, cx)));
+                .on_click(cx.listener(|this, _, _, cx| this.navigate(Page::AddSource, cx)));
             return self
                 .empty_state(
                     IconName::BookOpen,
@@ -528,7 +536,7 @@ impl Wikit {
                     p,
                     cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.navigate(Page::Library, cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.navigate(Page::AddSource, cx))),
             )
             .when(!wide, |row| row.child(div().flex_1()))
             .child(toolbar);
@@ -1063,88 +1071,6 @@ impl Wikit {
                     })),
             );
         }
-        let add = panel(p)
-            .p(px(22.))
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(
-                h_flex()
-                    .justify_between()
-                    .child(self.section("Add a dictionary", p))
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .child(
-                                Button::new("file-mode")
-                                    .small()
-                                    .label("Import a file")
-                                    .icon(IconName::FolderOpen)
-                                    .selected(!self.server_mode)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.server_mode = false;
-                                        this.source.update(cx, |input, cx| {
-                                            input.set_placeholder(
-                                                "Download URL or file path",
-                                                window,
-                                                cx,
-                                            )
-                                        });
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("server-mode")
-                                    .small()
-                                    .label("Connect a server")
-                                    .icon(IconName::Globe)
-                                    .selected(self.server_mode)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.server_mode = true;
-                                        this.source.update(cx, |input, cx| {
-                                            input.set_placeholder("Wikit server URL", window, cx)
-                                        });
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(div().flex_1().child(Input::new(&self.source).disabled(self.busy)))
-                    .when(!self.server_mode, |row| {
-                        row.child(
-                            Button::new("browse")
-                                .label("Browse…")
-                                .disabled(self.busy)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.pick_file(false, window, cx)
-                                })),
-                        )
-                    })
-                    .child(
-                        Button::new("add-source")
-                            .label(if self.server_mode {
-                                "Connect"
-                            } else {
-                                "Import"
-                            })
-                            .primary()
-                            .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, window, cx| this.add_source(window, cx))),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(p.muted)
-                    .child(if self.server_mode {
-                        "The base address of a running Wikit server, such as https://dict.example.org."
-                    } else {
-                        "Open a .wikit, .mdx, .ifo, .index or .xdxf file. Keep companion files in the same folder."
-                    }),
-            );
         let list = panel(p)
             .flex()
             .flex_col()
@@ -1210,15 +1136,31 @@ impl Wikit {
             .flex_1()
             .min_h_0()
             .gap(px(20.))
-            .child(heading(
-                "Library",
-                plural(
-                    self.data.dictionaries.len(),
-                    "dictionary ready to use",
-                    "dictionaries ready to use",
-                ),
-                p,
-            ))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .child(heading(
+                        "词库",
+                        plural(
+                            self.data.dictionaries.len(),
+                            "dictionary ready to use",
+                            "dictionaries ready to use",
+                        ),
+                        p,
+                    ))
+                    .child(
+                        Button::new("library-add")
+                            .primary()
+                            .icon(IconName::Plus)
+                            .label("添加词典")
+                            .disabled(self.busy)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.navigate(Page::AddSource, cx)),
+                            ),
+                    ),
+            )
             .child(
                 div()
                     .id("library-scroll")
@@ -1229,7 +1171,6 @@ impl Wikit {
                         v_flex()
                             .gap(px(16.))
                             .pb(px(24.))
-                            .child(add)
                             .when(!self.data.dictionaries.is_empty(), |page| {
                                 page.child(self.library_dictionaries(cx))
                             })
@@ -1331,7 +1272,7 @@ impl Render for Wikit {
                 self.search.read(cx).focus_handle(cx),
             ),
             (
-                self.page == Page::Library,
+                matches!(self.page, Page::ImportFile | Page::Download | Page::Connect),
                 self.source.read(cx).focus_handle(cx),
             ),
             (
@@ -1375,6 +1316,9 @@ impl Render for Wikit {
             Page::Notes => self.notes_page(cx),
             Page::Library => self.library(cx),
             Page::DictionaryDetails => self.dictionary_details_page(cx),
+            Page::AddSource | Page::ImportFile | Page::Download | Page::Connect => {
+                self.source_page(cx)
+            }
             Page::ImportProgress | Page::ImportSuccess | Page::ImportError => self.import_flow(cx),
             Page::Preview => self.preview_page(cx),
             Page::Settings | Page::Appearance | Page::About => self.settings_page(cx),
@@ -1451,8 +1395,8 @@ impl Render for Wikit {
                     this.source.update(cx, |input, cx| {
                         input.set_value(path.to_string_lossy().to_string(), window, cx)
                     });
-                    this.server_mode = false;
-                    this.navigate(Page::Library, cx);
+                    this.import_paths = paths.paths().to_vec();
+                    this.navigate(Page::ImportFile, cx);
                 }
             }))
             .child(self.titlebar(cx))

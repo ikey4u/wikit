@@ -40,6 +40,9 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
     var dictionaryDetails by mutableStateOf<JSONObject?>(null); private set
     var importedBook by mutableStateOf<JSONObject?>(null); private set
     var importAddress by mutableStateOf("")
+    var importNames by mutableStateOf<List<String>>(emptyList()); private set
+    private var pendingImport = emptyList<Uri>()
+    private var importRetryPage = "ImportFile"
     var page by mutableStateOf("Search")
     var query by mutableStateOf("")
     var notes by mutableStateOf("")
@@ -176,6 +179,7 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
     fun openPreview(path: String) = perform { preview = call("preview", "path" to path) }
     private suspend fun finishImport(action: suspend () -> JSONObject) {
         importedBook = null
+        importRetryPage = if (page == "Download") "Download" else "ImportFile"
         page = "ImportProgress"
         try {
             val result = action()
@@ -189,8 +193,35 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
             throw error
         }
     }
+    fun retryImport() { message = ""; page = importRetryPage }
     fun importFrom(address: String) = perform { finishImport { call("import", "source" to address) } }
-    fun importFiles(uris: List<Uri>) = perform { finishImport { copyAndImportFiles(uris) } }
+    fun connect(address: String) = perform {
+        applySnapshot(call("addSource", "source" to address))
+        importAddress = ""
+        page = "Library"
+    }
+    fun prepareImport(uris: List<Uri>) = perform {
+        val app = getApplication<Application>()
+        importNames = withContext(Dispatchers.IO) { uris.map { filename(app, it) } }
+        pendingImport = uris
+    }
+    fun openSource(destination: String) {
+        if (page != destination) importAddress = ""
+        page = destination
+    }
+    fun importPrepared() {
+        if (pendingImport.isNotEmpty()) importFiles(pendingImport)
+    }
+    private fun filename(app: Application, uri: Uri): String =
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: error("无法读取词典文件名")
+
+    fun importFiles(uris: List<Uri>) = perform {
+        finishImport { copyAndImportFiles(uris) }
+        pendingImport = emptyList()
+        importNames = emptyList()
+    }
     private suspend fun copyAndImportFiles(uris: List<Uri>): JSONObject {
         val app = getApplication<Application>()
         return withContext(Dispatchers.IO) {
@@ -199,9 +230,7 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
                 val paths = JSONArray()
                 var remaining = 512L * 1024 * 1024
                 for (uri in uris) {
-                    val name = app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                        if (it.moveToFirst()) it.getString(0) else null
-                    } ?: error("Cannot read dictionary filename")
+                    val name = filename(app, uri)
                     require(name.isNotBlank() && name != "." && name != ".." && name == File(name).name) { "Invalid filename" }
                     val file = File(directory, name)
                     require(file.createNewFile()) { "Duplicate filename" }

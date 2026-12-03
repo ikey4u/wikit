@@ -19,16 +19,27 @@ final class PronunciationTests: XCTestCase {
     XCTAssertTrue(addButton.waitForExistence(timeout: 30))
     saveScreenshot("\(device)-welcome")
     addButton.tap()
-    XCTAssertTrue(app.textFields["词典文件网址或服务器地址"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["source-download"].waitForExistence(timeout: 10))
     saveScreenshot("\(device)-add-source")
-    func enterSource(_ address: String, using action: String) {
-      let field = app.textFields["词典文件网址或服务器地址"]
+    app.buttons["source-local"].tap()
+    XCTAssertTrue(app.buttons["选择词典文件"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["开始导入"].isEnabled)
+    saveScreenshot("\(device)-import")
+    app.buttons["取消"].tap()
+    func enterSource(_ address: String, category: String, using action: String) {
+      let row = app.buttons["source-\(category)"]
+      XCTAssertTrue(row.waitForExistence(timeout: 10))
+      row.tap()
+      let field = app.textFields["dictionary-source-address"]
       XCTAssertTrue(field.waitForExistence(timeout: 10))
       field.tap()
       field.typeText(address)
+      saveScreenshot("\(device)-\(category)")
       app.buttons[action].tap()
     }
-    enterSource(download, using: "download-dictionary")
+    enterSource(download, category: "download", using: "download-dictionary")
+    XCTAssertTrue(app.staticTexts["导入与索引进度"].waitForExistence(timeout: 5))
+    saveScreenshot("\(device)-import-progress")
     XCTAssertTrue(app.buttons["查看词典"].waitForExistence(timeout: 45))
     saveScreenshot("\(device)-import-success")
     app.buttons["查看词典"].tap()
@@ -45,7 +56,7 @@ final class PronunciationTests: XCTestCase {
       XCTAssertTrue(add.waitForExistence(timeout: 10))
       add.tap()
     }
-    enterSource(server, using: "连接在线词典")
+    enterSource(server, category: "connect", using: "connect-dictionary")
     let registered = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", server)).firstMatch
     if !registered.waitForExistence(timeout: 3) {
       app.swipeUp()

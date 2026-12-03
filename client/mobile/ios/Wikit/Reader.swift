@@ -13,6 +13,9 @@ enum Page: String, CaseIterable {
   case library = "词库"
   case dictionary = "词典详情"
   case addSource = "添加词典"
+  case importFile = "导入本地词典"
+  case download = "下载到本机"
+  case connect = "连接在线词典"
   case importProgress = "导入与索引进度"
   case importSuccess = "导入完成"
   case importError = "导入失败"
@@ -32,6 +35,7 @@ final class Reader: ObservableObject {
   @Published var preview: Document?
   @Published private(set) var dictionaryDetails: DictionaryDetails?
   @Published private(set) var importedBook: Book?
+  private var importRetryPage = Page.importFile
   @Published var notes = ""
   @Published var openedNote: UInt32?
   @Published var noteTitle = ""
@@ -105,6 +109,7 @@ final class Reader: ObservableObject {
 
   func importDictionary(_ action: String, _ fields: [String: Any]) async throws {
     importedBook = nil
+    importRetryPage = action == "importFiles" ? .importFile : .download
     page = .importProgress
     do {
       let result = try await call(action, fields, as: Catalog.self)
@@ -115,6 +120,10 @@ final class Reader: ObservableObject {
       if page == .importProgress { page = .importError }
       throw error
     }
+  }
+  func retryImport() {
+    message = ""
+    page = importRetryPage
   }
   func start() {
     run {

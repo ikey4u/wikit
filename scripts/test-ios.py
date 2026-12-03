@@ -8,8 +8,17 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class DictionaryDownloads(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/Voices.mdx":
+            # Give the UI test time to observe the live download state.
+            time.sleep(4)
+        super().do_GET()
 
 
 def run(command):
@@ -20,7 +29,7 @@ def run(command):
             directory = Path(tmp) / name
             shutil.copytree(ROOT / "crates/wikit-client/tests/fixtures/audio", directory)
             shutil.copyfile(ROOT / f"client/mobile/ios/UITestFixtures/{name}.mdx", directory / "Voices.mdx")
-        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=Path(tmp) / "Local")
+        handler = functools.partial(DictionaryDownloads, directory=Path(tmp) / "Local")
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as downloads:
             threading.Thread(target=downloads.serve_forever, daemon=True).start()
             with subprocess.Popen(

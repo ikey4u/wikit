@@ -44,6 +44,10 @@ enum Page {
     Notes,
     Library,
     DictionaryDetails,
+    AddSource,
+    ImportFile,
+    Download,
+    Connect,
     ImportProgress,
     ImportSuccess,
     ImportError,
@@ -70,6 +74,10 @@ impl Page {
             Self::Notes => "笔记",
             Self::Library => "词库",
             Self::DictionaryDetails => "词典详情",
+            Self::AddSource => "添加词典",
+            Self::ImportFile => "导入本地词典",
+            Self::Download => "下载到本机",
+            Self::Connect => "连接在线词典",
             Self::ImportProgress => "导入与索引进度",
             Self::ImportSuccess => "导入完成",
             Self::ImportError => "导入失败",
@@ -161,7 +169,7 @@ pub struct Wikit {
     note_text: Entity<TextareaState>,
     reading_draft: ReadingPreferences,
     selected: String,
-    server_mode: bool,
+    import_retry_page: Page,
     import_paths: Vec<PathBuf>,
     imported_dictionary: Option<String>,
     busy: bool,
@@ -303,7 +311,7 @@ impl Wikit {
             note_text,
             reading_draft: ReadingPreferences::default(),
             selected: String::new(),
-            server_mode: false,
+            import_retry_page: Page::ImportFile,
             import_paths: Vec::new(),
             imported_dictionary: None,
             busy: false,
@@ -677,12 +685,16 @@ impl Wikit {
 
     fn add_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let source = self.source.read(cx).value().trim().to_string();
-        if self.busy || source.is_empty() {
+        if self.busy
+            || source.is_empty()
+            || !matches!(self.page, Page::ImportFile | Page::Download | Page::Connect)
+        {
             return;
         }
-        let importing = !self.server_mode;
+        let importing = self.page != Page::Connect;
         let request = if importing {
             self.imported_dictionary = None;
+            self.import_retry_page = self.page;
             self.navigate(Page::ImportProgress, cx);
             if self.import_paths.len() > 1 && self.import_paths[0].to_string_lossy() == source {
                 Request::ImportFiles {
@@ -704,6 +716,9 @@ impl Wikit {
                     this.navigate(Page::ImportSuccess, cx);
                 }
             } else {
+                if this.page == Page::Connect {
+                    this.navigate(Page::Library, cx);
+                }
                 this.flash("已连接在线词典", window, cx);
             }
         });
@@ -728,9 +743,8 @@ impl Wikit {
                         } else {
                             this.source
                                 .update(cx, |input, cx| input.set_value(path, window, cx));
-                            this.server_mode = false;
                             this.import_paths = paths;
-                            this.navigate(Page::Library, cx);
+                            this.navigate(Page::ImportFile, cx);
                             cx.notify();
                         }
                     });

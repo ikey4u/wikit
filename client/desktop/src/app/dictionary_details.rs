@@ -1,7 +1,8 @@
 use super::*;
 use crate::design::{Palette, heading, panel};
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{Disableable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, IconName, h_flex, input::Input, v_flex};
+use gpui_kit::prelude::*;
 
 impl Wikit {
     pub(super) fn library_dictionaries(&self, cx: &mut Context<Self>) -> Div {
@@ -78,6 +79,128 @@ impl Wikit {
         );
     }
 
+    pub(super) fn source_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::get(cx);
+        let mut body = v_flex()
+            .gap(px(14.))
+            .child(heading(self.page.label(), "", p));
+        if self.page == Page::AddSource {
+            for (page, symbol, title, detail, placeholder) in [
+                (
+                    Page::ImportFile,
+                    IconName::FolderOpen,
+                    "导入本地文件",
+                    "选择词典主文件、MDD 和外挂音频",
+                    "输入本地文件路径",
+                ),
+                (
+                    Page::Download,
+                    IconName::FileText,
+                    "从网址下载",
+                    "保存到设备，可离线使用",
+                    "词典文件地址",
+                ),
+                (
+                    Page::Connect,
+                    IconName::Globe,
+                    "连接在线词典",
+                    "使用 Wikit 服务器查词",
+                    "Wikit 服务地址",
+                ),
+            ] {
+                body = body.child(
+                    panel(p).p(px(12.)).child(
+                        h_flex()
+                            .justify_between()
+                            .gap(px(12.))
+                            .child(div().text_color(p.muted).child(detail))
+                            .child(
+                                Button::new(page.label())
+                                    .icon(symbol)
+                                    .label(title)
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.error.clear();
+                                        this.import_paths.clear();
+                                        this.source.update(cx, |input, cx| {
+                                            input.set_value("", window, cx);
+                                            input.set_placeholder(placeholder, window, cx);
+                                        });
+                                        this.navigate(page, cx);
+                                    })),
+                            ),
+                    ),
+                );
+            }
+        } else {
+            let (label, detail) = match self.page {
+                Page::ImportFile => (
+                    "开始导入",
+                    "Wikit、MDX、StarDict、DICT、XDXF，可同时选择配套文件。",
+                ),
+                Page::Download => ("开始下载", "配套文件应与词典放在同一服务器目录。"),
+                _ => ("连接服务器", "查词时从服务器读取释义与发音。"),
+            };
+            body = body
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(Input::new(&self.source).disabled(self.busy)),
+                        )
+                        .when(self.page == Page::ImportFile, |row| {
+                            row.child(
+                                Button::new("browse")
+                                    .label("选择词典文件")
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.pick_file(false, window, cx)
+                                    })),
+                            )
+                        })
+                        .child(
+                            Button::new("add-source")
+                                .label(label)
+                                .primary()
+                                .disabled(self.busy)
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.add_source(window, cx)),
+                                ),
+                        ),
+                )
+                .child(div().text_color(p.muted).child(detail));
+            if self.page == Page::ImportFile {
+                for path in &self.import_paths {
+                    if let Some(name) = path.file_name() {
+                        body = body.child(div().child(name.to_string_lossy().into_owned()));
+                    }
+                }
+            }
+        }
+        let selecting = self.page == Page::AddSource;
+        body.child(
+            h_flex().child(
+                Button::new("source-back")
+                    .ghost()
+                    .label(if selecting { "返回词库" } else { "取消" })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.error.clear();
+                        this.navigate(
+                            if selecting {
+                                Page::Library
+                            } else {
+                                Page::AddSource
+                            },
+                            cx,
+                        );
+                    })),
+            ),
+        )
+        .into_any_element()
+    }
+
     pub(super) fn import_flow(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::get(cx);
         let mut body = v_flex().gap(px(14.)).child(
@@ -133,13 +256,15 @@ impl Wikit {
                 body = body
                     .child(heading("无法导入词典", self.error.clone(), p))
                     .child(
-                        Button::new("import-retry")
-                            .primary()
-                            .label("重新导入")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.error.clear();
-                                this.navigate(Page::Library, cx);
-                            })),
+                        h_flex().child(
+                            Button::new("import-retry")
+                                .primary()
+                                .label("重新导入")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.error.clear();
+                                    this.navigate(this.import_retry_page, cx);
+                                })),
+                        ),
                     );
             }
             _ => {}
