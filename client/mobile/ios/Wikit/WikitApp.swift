@@ -101,7 +101,10 @@ struct ReaderView: View {
       }
     }
     .tint(FolioColors.accent)
-    .sheet(isPresented: $choosingDictionary) { pickerSheet }
+    .sheet(isPresented: Binding(
+      get: { sizeClass != .regular && choosingDictionary },
+      set: { choosingDictionary = $0 }
+    )) { pickerSheet }
     .onChange(of: reader.page) { page in
       if libraryDestinations.contains(page) { libraryPage = page }
     }
@@ -122,6 +125,15 @@ struct ReaderView: View {
 
   private func content(_ destination: Page) -> some View {
     VStack(alignment: .leading, spacing: 12) {
+      if sizeClass == .regular && !reader.catalog.dictionaries.isEmpty {
+        HStack(spacing: 18) {
+          lookupField
+          dictionaryMenu.fixedSize(horizontal: true, vertical: false)
+          Spacer(minLength: 0)
+        }
+        .frame(minHeight: 52)
+        Divider()
+      }
       if destination == .search && sizeClass == .compact {
         HStack {
           Text("Wikit").font(.system(size: 29, weight: .bold, design: .serif).italic())
@@ -188,14 +200,7 @@ struct ReaderView: View {
         }.padding(.top, 48)
       }
     } else {
-      if sizeClass == .regular {
-        HStack(spacing: 18) {
-          lookupField
-          dictionaryMenu.fixedSize(horizontal: true, vertical: false)
-        }
-      } else {
-        lookupField
-      }
+      if sizeClass != .regular { lookupField }
       HStack(spacing: 0) {
         if sizeClass != .regular { dictionaryMenu }
         Spacer(minLength: 4)
@@ -300,7 +305,23 @@ struct ReaderView: View {
     .frame(maxWidth: sizeClass == .regular ? 544 : .infinity)
   }
 
-  private var dictionaryMenu: some View {
+  @ViewBuilder private var dictionaryMenu: some View {
+    if sizeClass == .regular {
+      dictionaryPickerButton
+        .popover(isPresented: $choosingDictionary, arrowEdge: .top) {
+          pickerSheet.frame(width: 320, height: pickerHeight)
+        }
+    } else {
+      dictionaryPickerButton
+    }
+  }
+
+  private var pickerHeight: CGFloat {
+    let categories = Set(reader.catalog.dictionaries.map { $0.server != nil }).count
+    return min(460, 122 + CGFloat(reader.catalog.dictionaries.count) * 55 + CGFloat(categories) * 34)
+  }
+
+  private var dictionaryPickerButton: some View {
     Button {
       editingQuery = false
       choosingDictionary = true
@@ -510,23 +531,49 @@ struct ReaderView: View {
   }
 
   @ViewBuilder private func bookmarks(_ destination: Page) -> some View {
-    let items = destination == .history ? reader.catalog.history : reader.catalog.favorites
-    if sizeClass == .regular { pageHeading(destination.rawValue) }
+    let history = destination == .history
+    let items = history ? reader.catalog.history : reader.catalog.favorites
+    HStack(alignment: .firstTextBaseline) {
+      if sizeClass == .regular { pageHeading(destination.rawValue) }
+      Spacer()
+      if history && !items.isEmpty {
+        Button("清空历史", role: .destructive) { clearHistory = true }
+          .buttonStyle(.bordered)
+          .confirmationDialog("清空历史记录？", isPresented: $clearHistory) {
+            Button("清空", role: .destructive) {
+              reader.run { try await reader.mutate("clearHistory") }
+            }
+          }
+      }
+    }
     if items.isEmpty {
-      Text(destination == .history ? "暂无查词记录" : "暂无收藏").foregroundStyle(FolioColors.dim)
-    }
-    List(items, id: \.self) { item in
-      Button(item.word) { reader.run { try await reader.lookup(item.dictionary, item.word) } }
-        .listRowBackground(FolioColors.paper)
-    }
-    .listStyle(.plain)
-    if destination == .history && !items.isEmpty {
-      Button("清空历史", role: .destructive) { clearHistory = true }
-        .confirmationDialog("Clear history?", isPresented: $clearHistory) {
-          Button("Clear", role: .destructive) {
-            reader.run { try await reader.mutate("clearHistory") }
+      VStack(alignment: .leading, spacing: 10) {
+        Text(history ? "暂无查词记录" : "还没有收藏的词条").fontWeight(.semibold)
+        if !history {
+          Text("收藏常用词条，便于回来复习。").foregroundStyle(FolioColors.dim)
+        }
+        Button("去查词") { reader.page = .search }.buttonStyle(.bordered)
+      }
+      .padding(.top, 10)
+    } else {
+      List {
+        Section("词条") {
+          ForEach(items, id: \.self) { item in
+            Button { reader.run { try await reader.lookup(item.dictionary, item.word) } } label: {
+              HStack {
+                Text(item.word).font(.system(.body, design: .serif))
+                Spacer()
+                if let dictionary = reader.catalog.dictionaries.first(where: { $0.id == item.dictionary }) {
+                  Text(dictionary.name).font(.caption).foregroundStyle(FolioColors.dim)
+                }
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(FolioColors.dim)
+              }
+            }
+            .listRowBackground(FolioColors.paper)
           }
         }
+      }
+      .listStyle(.plain)
     }
   }
 }
