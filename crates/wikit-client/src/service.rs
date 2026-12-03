@@ -1,6 +1,8 @@
+mod details;
 mod imports;
 mod reading;
 
+pub use details::DictionaryDetails;
 pub use reading::{ReadingPreferences, WordNote};
 
 use serde::{Deserialize, Serialize};
@@ -62,10 +64,20 @@ pub enum Request {
     RemoveSource {
         index: usize,
     },
+    DictionaryDetails {
+        dictionary: String,
+    },
+    RemoveDictionarySource {
+        dictionary: String,
+    },
     Select {
         dictionary: String,
     },
     Lookup {
+        dictionary: String,
+        word: String,
+    },
+    LookupHeadword {
         dictionary: String,
         word: String,
     },
@@ -194,6 +206,35 @@ fn dictionary_id(source: &str, remote: &str) -> String {
     format!("{}:{remote}", source_id(source))
 }
 
+fn source_for<'a>(state: &'a State, dictionary: &str) -> Result<&'a str> {
+    let (key, _) = dictionary
+        .split_once(':')
+        .ok_or("Select a dictionary first")?;
+    state
+        .sources
+        .iter()
+        .find(|s| source_id(s) == key)
+        .map(String::as_str)
+        .ok_or_else(|| "Dictionary was removed; select another".into())
+}
+
+fn remove_source(state: &mut State, index: usize) -> Result<()> {
+    if index >= state.sources.len() {
+        return Err("Source no longer exists".into());
+    }
+    let removed = state.sources.remove(index);
+    state.titles.remove(&removed);
+    let prefix = format!("{}:", source_id(&removed));
+    if state.selected.starts_with(&prefix) {
+        state.selected.clear();
+    }
+    state.history.retain(|b| !b.dictionary.starts_with(&prefix));
+    state
+        .favorites
+        .retain(|b| !b.dictionary.starts_with(&prefix));
+    Ok(())
+}
+
 fn source_dictionaries(state: &State, source: &str) -> Result<Vec<Dictionary>> {
     let url = source_url(source)?;
     if url.scheme() == "file" {
@@ -252,6 +293,14 @@ fn snapshot(state: &State, root: &Path) -> Value {
     snapshot_with_catalog(state, root, dictionaries, errors)
 }
 
+fn imported_snapshot(state: &State, root: &Path) -> Value {
+    let mut response = snapshot(state, root);
+    if let Some(source) = state.sources.last() {
+        response["importedDictionary"] = json!(dictionary_id(source, "local"));
+    }
+    response
+}
+
 fn snapshot_with_catalog(
     state: &State,
     root: &Path,
@@ -284,14 +333,23 @@ fn escape(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn lookup(state: &State, id: &str, word: &str, embed_remote_audio: bool) -> Result<Value> {
-    let (key, remote) = id.split_once(':').ok_or("Select a dictionary first")?;
-    let source = state
-        .sources
-        .iter()
-        .find(|s| source_id(s) == key)
-        .ok_or("Dictionary was removed; select another")?;
+fn lookup(
+    state: &State,
+    id: &str,
+    word: &str,
+    exact: bool,
+    embed_remote_audio: bool,
+) -> Result<Value> {
+    let source = source_for(state, id)?;
+    let (_, remote) = id.split_once(':').ok_or("Select a dictionary first")?;
     let url = source_url(source)?;
+    let normalized = wikit_base::util::normalize_word(word);
+    let select_headword = |entries: &mut Vec<(String, String)>| {
+        if exact {
+            entries
+                .retain(|(headword, _)| wikit_base::util::normalize_word(headword) == normalized);
+        }
+    };
     let (entries, style, script, base) = if url.scheme() == "file" {
         let path = url.to_file_path().map_err(|_| "Invalid dictionary path")?;
         let dict = if state.titles.contains_key(source) {
@@ -312,6 +370,7 @@ fn lookup(state: &State, id: &str, word: &str, embed_remote_audio: bool) -> Resu
             .map_err(|_| "Invalid path")?
             .to_string();
         let mut entries = dict.lookup(word).map_err(|e| e.to_string())?;
+        select_headword(&mut entries);
         for (_, html) in &mut entries {
             if let Some(rendered) = audio::rewrite(html, |key| {
                 Some(
@@ -334,6 +393,7 @@ fn lookup(state: &State, id: &str, word: &str, embed_remote_audio: bool) -> Resu
         let mut entries: Vec<(String, String)> = get(&url, "query", &query)?
             .json()
             .map_err(|e| e.to_string())?;
+        select_headword(&mut entries);
         let style = get(&url, "style", &[("dictname", remote)])?
             .text()
             .map_err(|e| e.to_string())?;
@@ -404,6 +464,21 @@ fn lookup(state: &State, id: &str, word: &str, embed_remote_audio: bool) -> Resu
         .into_iter()
         .filter(|(word, _)| seen.insert(word.clone()))
         .collect();
+    let candidates = if !exact
+        && (entries.len() > 1
+            || entries.first().is_some_and(|(headword, _)| {
+                wikit_base::util::normalize_word(headword) != normalized
+            })) {
+        entries
+            .iter()
+            .map(|(word, html)| crate::LookupCandidate {
+                word: word.clone(),
+                excerpt: wikit_base::util::dictionary_excerpt(html),
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let mut body = String::new();
     for (headword, meaning) in &entries {
         body.push_str(&format!(
@@ -426,7 +501,7 @@ fn lookup(state: &State, id: &str, word: &str, embed_remote_audio: bool) -> Resu
         escape(&base)
     );
     Ok(
-        json!({"word": word, "dictionary": id, "count": entries.len(), "html": html, "baseUrl": base}),
+        json!({"word": word, "dictionary": id, "count": entries.len(), "html": html, "baseUrl": base, "candidates": candidates}),
     )
 }
 
@@ -451,6 +526,7 @@ pub(super) fn execute_for_view(
     let mut state = read_state(root)?;
     let mut changed = true;
     let mut imported = None;
+    let exact = matches!(&request, Request::LookupHeadword { .. });
     let value = match request {
         Request::Snapshot => {
             changed = false;
@@ -470,26 +546,28 @@ pub(super) fn execute_for_view(
             }
         }
         Request::RemoveSource { index } => {
-            if index >= state.sources.len() {
-                return Err("Source no longer exists".into());
-            }
-            let removed = state.sources.remove(index);
-            state.titles.remove(&removed);
-            let prefix = format!("{}:", source_id(&removed));
-            if state.selected.starts_with(&prefix) {
-                state.selected.clear();
-            }
-            state.history.retain(|b| !b.dictionary.starts_with(&prefix));
-            state
-                .favorites
-                .retain(|b| !b.dictionary.starts_with(&prefix));
+            remove_source(&mut state, index)?;
+            snapshot(&state, root)
+        }
+        Request::DictionaryDetails { dictionary } => {
+            changed = false;
+            json!(details::open(&state, &dictionary)?)
+        }
+        Request::RemoveDictionarySource { dictionary } => {
+            let source = source_for(&state, &dictionary)?;
+            let index = state
+                .sources
+                .iter()
+                .position(|item| item == source)
+                .ok_or("Source no longer exists")?;
+            remove_source(&mut state, index)?;
             snapshot(&state, root)
         }
         Request::Select { dictionary } => {
             state.selected = dictionary;
             json!({"ok":true})
         }
-        Request::Lookup { dictionary, word } => {
+        Request::Lookup { dictionary, word } | Request::LookupHeadword { dictionary, word } => {
             let word = word.trim().to_owned();
             if word.is_empty() {
                 return Err("Enter a word to look up".into());
@@ -497,7 +575,7 @@ pub(super) fn execute_for_view(
             if word.len() > 512 {
                 return Err("Search text is too long".into());
             }
-            let result = lookup(&state, &dictionary, &word, embed_remote_audio)?;
+            let result = lookup(&state, &dictionary, &word, exact, embed_remote_audio)?;
             state.selected = dictionary.clone();
             let bookmark = Bookmark { dictionary, word };
             state.history.retain(|b| b != &bookmark);
@@ -545,11 +623,11 @@ pub(super) fn execute_for_view(
         }
         Request::Import { source } => {
             imported = Some(imports::source(root, &source, &mut state)?);
-            snapshot(&state, root)
+            imported_snapshot(&state, root)
         }
         Request::ImportFiles { paths } => {
             imported = Some(imports::files(root, paths, false, &mut state)?);
-            snapshot(&state, root)
+            imported_snapshot(&state, root)
         }
         Request::Preview { path } => {
             changed = false;
@@ -745,6 +823,75 @@ mod tests {
         let next = call(root.path(), json!({"action":"removeSource", "index":0}));
         assert_eq!(next["dictionaries"][0]["id"], id);
         assert_eq!(next["favorites"][0]["dictionary"], id);
+    }
+    #[test]
+    fn local_details_report_real_companions_and_remove_the_correct_source() {
+        let root = clean();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audio");
+        let first = fixture(root.path(), "first");
+        call(root.path(), json!({"action":"addSource", "source":first}));
+        let library = call(
+            root.path(),
+            json!({"action":"addSource", "source":fixtures.join("Voices.mdx")}),
+        );
+        let id = library["dictionaries"][1]["id"].as_str().unwrap();
+        let detail = call(
+            root.path(),
+            json!({"action":"dictionaryDetails", "dictionary":id}),
+        );
+        assert_eq!(detail["name"], "Voices");
+        assert_eq!(detail["filename"], "Voices.mdx");
+        assert_eq!(detail["format"], "MDX");
+        assert_eq!(detail["companions"], json!(["Voices.mdd"]));
+        assert_eq!(detail["sourceCount"], 1);
+        assert_eq!(call(root.path(), json!({"action":"snapshot"})), library);
+        // A list index captured before another source is removed is stale.
+        call(root.path(), json!({"action":"removeSource", "index":0}));
+        let remaining = call(
+            root.path(),
+            json!({"action":"removeDictionarySource", "dictionary":id}),
+        );
+        assert_eq!(remaining["dictionaries"], json!([]));
+        assert!(fixtures.join("Voices.mdx").is_file());
+    }
+    #[test]
+    fn selecting_a_candidate_returns_only_its_entry() {
+        let root = clean();
+        let data = "canopycat";
+        let home = root.path();
+        fs::write(home.join("plants.dict"), data).unwrap();
+        fs::write(home.join("plants.index"), "canopy\tA\tG\ncat\tG\tD\n").unwrap();
+        let response = call(
+            home,
+            json!({"action":"import", "source":home.join("plants.index")}),
+        );
+        let id = response["importedDictionary"].as_str().unwrap();
+        assert_eq!(response["dictionaries"][0]["id"], id);
+        let found = call(
+            home,
+            json!({"action":"lookup", "dictionary":id, "word":"ca"}),
+        );
+        assert_eq!(
+            found["candidates"],
+            json!([{"word":"canopy","excerpt":"canopy"}, {"word":"cat","excerpt":"cat"}])
+        );
+        let picked = call(
+            home,
+            json!({"action":"lookupHeadword", "dictionary":id, "word":"cat"}),
+        );
+        assert_eq!(picked["count"], 1);
+        assert_eq!(picked["candidates"], json!([]));
+        assert!(picked["html"].as_str().unwrap().contains("<h2>cat</h2>"));
+        assert!(!picked["html"].as_str().unwrap().contains("<h2>canopy</h2>"));
+        let exact_only = call(
+            home,
+            json!({"action":"lookupHeadword", "dictionary":id, "word":"ca"}),
+        );
+        assert_eq!(exact_only["count"], 0);
+        assert_eq!(
+            wikit_base::util::dictionary_excerpt("<script>ignore()</script><b>用例</b> &amp; 示例"),
+            "用例 & 示例"
+        );
     }
     #[test]
     fn invalid_import_and_invalid_commands_preserve_settings() {

@@ -37,6 +37,9 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
     var snapshot by mutableStateOf(JSONObject()); private set
     var entry by mutableStateOf<JSONObject?>(null); private set
     var preview by mutableStateOf<JSONObject?>(null); private set
+    var dictionaryDetails by mutableStateOf<JSONObject?>(null); private set
+    var importedBook by mutableStateOf<JSONObject?>(null); private set
+    var importAddress by mutableStateOf("")
     var page by mutableStateOf("Search")
     var query by mutableStateOf("")
     var notes by mutableStateOf("")
@@ -76,8 +79,8 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
         if (entry != null && books.none { it.getString("id") == entry?.optString("dictionary") }) entry = null
         value.optJSONArray("errors")?.let { if (it.length() > 0) message = it.getString(0) }
     }
-    private suspend fun lookup(book: String, word: String) {
-        val next = call("lookup", "dictionary" to book, "word" to word.trim())
+    private suspend fun lookup(book: String, word: String, exact: Boolean = false) {
+        val next = call(if (exact) "lookupHeadword" else "lookup", "dictionary" to book, "word" to word.trim())
         while (trail.lastIndex > position) trail.removeAt(trail.lastIndex)
         trail.add(next)
         if (trail.size > 50) trail.removeAt(0)
@@ -92,8 +95,10 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
         page = "Search"
     }
     fun browse(index: Int) { if (!busy && index in trail.indices) show(index) }
-    fun search(book: String = selected, word: String = query) = perform { lookup(book, word) }
+    fun search(book: String = selected, word: String = query, exact: Boolean = false) = perform { lookup(book, word, exact) }
     fun choose(id: String) = perform {
+        page = "Search"
+        if (id == selected) return@perform
         val word = query.trim().takeIf { entry != null && it.isNotEmpty() }
         call("select", "dictionary" to id)
         selected = id
@@ -105,6 +110,17 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
         val result = call(action, *args)
         applySnapshot(if (result.has("dictionaries")) result else call("snapshot"))
         if (action == "saveNotes") message = "Notes saved"
+    }
+    fun showDictionary(id: String) = perform {
+        dictionaryDetails = call("dictionaryDetails", "dictionary" to id)
+        page = "DictionaryDetails"
+    }
+    fun removeDictionarySource(id: String) = perform {
+        applySnapshot(call("removeDictionarySource", "dictionary" to id))
+        trail.clear()
+        position = -1
+        dictionaryDetails = null
+        page = "Library"
     }
     fun showNote(id: Int) {
         openedNoteId = id
@@ -158,9 +174,26 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
         page = "Search"
     }
     fun openPreview(path: String) = perform { preview = call("preview", "path" to path) }
-    fun importFiles(uris: List<Uri>) = perform {
+    private suspend fun finishImport(action: suspend () -> JSONObject) {
+        importedBook = null
+        page = "ImportProgress"
+        try {
+            val result = action()
+            applySnapshot(result)
+            val id = result.optString("importedDictionary")
+            importedBook = result.rows("dictionaries").firstOrNull { it.getString("id") == id }
+            importAddress = ""
+            if (page == "ImportProgress") page = "ImportSuccess"
+        } catch (error: Exception) {
+            if (page == "ImportProgress") page = "ImportError"
+            throw error
+        }
+    }
+    fun importFrom(address: String) = perform { finishImport { call("import", "source" to address) } }
+    fun importFiles(uris: List<Uri>) = perform { finishImport { copyAndImportFiles(uris) } }
+    private suspend fun copyAndImportFiles(uris: List<Uri>): JSONObject {
         val app = getApplication<Application>()
-        val result = withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.IO) {
             val directory = Files.createTempDirectory(app.cacheDir.toPath(), "dictionary-").toFile()
             try {
                 val paths = JSONArray()
@@ -189,6 +222,5 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
                 DictionaryService.call(root, "importFiles", "paths" to paths)
             } finally { directory.deleteRecursively() }
         }
-        applySnapshot(result)
     }
 }

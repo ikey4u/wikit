@@ -6,6 +6,16 @@ struct Book: Decodable, Identifiable {
   let server: String?
 }
 
+struct DictionaryDetails: Decodable {
+  let id: String
+  let name: String
+  let server: String?
+  let filename: String?
+  let format: String?
+  let companions: [String]
+  let sourceCount: Int
+}
+
 struct Bookmark: Codable, Hashable {
   let word: String
   let dictionary: String
@@ -31,6 +41,7 @@ struct Catalog: Decodable {
   var favorites: [Bookmark] = []
   var history: [Bookmark] = []
   var sources: [String] = []
+  var importedDictionary: String?
   var errors: [String] = []
   var notes = ""
   var wordNotes: [WordNote] = []
@@ -44,6 +55,13 @@ struct Document: Decodable, Equatable {
   var word: String?
   var dictionary: String?
   var count: Int?
+  var candidates: [LookupCandidate]?
+}
+
+struct LookupCandidate: Decodable, Equatable, Identifiable {
+  let word: String
+  let excerpt: String
+  var id: String { word }
 }
 
 struct ServiceFailure: LocalizedError {

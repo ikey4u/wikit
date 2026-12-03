@@ -1,3 +1,4 @@
+mod dictionary_details;
 mod reading;
 mod settings;
 mod ui;
@@ -12,7 +13,10 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use serde::de::DeserializeOwned;
 use std::{path::PathBuf, rc::Rc, time::Duration};
-use wikit_client::{Bookmark, Client, Definition, HtmlPage, ReadingPreferences, Request, Snapshot};
+use wikit_client::{
+    Bookmark, Client, Definition, DictionaryDetails, HtmlPage, ReadingPreferences, Request,
+    Snapshot,
+};
 
 actions!(
     wikit,
@@ -39,6 +43,10 @@ enum Page {
     ClearHistory,
     Notes,
     Library,
+    DictionaryDetails,
+    ImportProgress,
+    ImportSuccess,
+    ImportError,
     Preview,
     Settings,
     Appearance,
@@ -61,6 +69,10 @@ impl Page {
             Self::History | Self::ClearHistory => "历史",
             Self::Notes => "笔记",
             Self::Library => "词库",
+            Self::DictionaryDetails => "词典详情",
+            Self::ImportProgress => "导入与索引进度",
+            Self::ImportSuccess => "导入完成",
+            Self::ImportError => "导入失败",
             Self::Preview => "预览",
             Self::Settings => "设置",
             Self::Appearance => "外观",
@@ -150,11 +162,14 @@ pub struct Wikit {
     reading_draft: ReadingPreferences,
     selected: String,
     server_mode: bool,
+    import_paths: Vec<PathBuf>,
+    imported_dictionary: Option<String>,
     busy: bool,
     message: String,
     error: String,
     browser: Rc<Browser>,
     definition: Option<Definition>,
+    dictionary_details: Option<DictionaryDetails>,
     preview: Option<HtmlPage>,
     trail: Vec<Definition>,
     position: usize,
@@ -289,11 +304,14 @@ impl Wikit {
             reading_draft: ReadingPreferences::default(),
             selected: String::new(),
             server_mode: false,
+            import_paths: Vec::new(),
+            imported_dictionary: None,
             busy: false,
             message: String::new(),
             error: String::new(),
             browser,
             definition: None,
+            dictionary_details: None,
             preview: None,
             trail: Vec::new(),
             position: 0,
@@ -345,7 +363,12 @@ impl Wikit {
                         this.apply(snapshot, window, cx);
                         done(this, response, window, cx);
                     }
-                    Err(error) => this.error = error,
+                    Err(error) => {
+                        this.error = error;
+                        if this.page == Page::ImportProgress {
+                            this.navigate(Page::ImportError, cx);
+                        }
+                    }
                 }
                 cx.notify();
             });
@@ -464,7 +487,11 @@ impl Wikit {
         }
         match page {
             Page::Search => {
-                if let Some(definition) = self.definition.clone() {
+                if let Some(definition) = self
+                    .definition
+                    .clone()
+                    .filter(|definition| definition.candidates.is_empty())
+                {
                     self.show_html(&definition.html, &definition.base_url);
                 }
             }
@@ -480,6 +507,16 @@ impl Wikit {
     }
 
     fn lookup(&mut self, bookmark: Option<Bookmark>, window: &mut Window, cx: &mut Context<Self>) {
+        self.lookup_entry(bookmark, false, window, cx);
+    }
+
+    fn lookup_entry(
+        &mut self,
+        bookmark: Option<Bookmark>,
+        exact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let word = bookmark
             .as_ref()
             .map(|b| b.word.clone())
@@ -494,34 +531,34 @@ impl Wikit {
             return;
         }
         self.navigate(Page::Search, cx);
-        self.request::<Definition>(
-            Request::Lookup { dictionary, word },
-            window,
-            cx,
-            |this, definition, window, cx| {
-                this.selected = definition.dictionary.clone();
-                this.dictionary_picker.update(cx, |picker, cx| {
-                    picker.set_selected_value(&this.selected, window, cx)
-                });
-                this.search.update(cx, |input, cx| {
-                    input.set_value(definition.word.clone(), window, cx)
-                });
-                this.trail.truncate(if this.trail.is_empty() {
-                    0
-                } else {
-                    this.position + 1
-                });
-                this.trail.push(definition.clone());
-                if this.trail.len() > 50 {
-                    this.trail.remove(0);
-                }
-                this.position = this.trail.len() - 1;
-                if this.page == Page::Search {
-                    this.show_html(&definition.html, &definition.base_url);
-                }
-                this.definition = Some(definition);
-            },
-        );
+        let request = if exact {
+            Request::LookupHeadword { dictionary, word }
+        } else {
+            Request::Lookup { dictionary, word }
+        };
+        self.request::<Definition>(request, window, cx, |this, definition, window, cx| {
+            this.selected = definition.dictionary.clone();
+            this.dictionary_picker.update(cx, |picker, cx| {
+                picker.set_selected_value(&this.selected, window, cx)
+            });
+            this.search.update(cx, |input, cx| {
+                input.set_value(definition.word.clone(), window, cx)
+            });
+            this.trail.truncate(if this.trail.is_empty() {
+                0
+            } else {
+                this.position + 1
+            });
+            this.trail.push(definition.clone());
+            if this.trail.len() > 50 {
+                this.trail.remove(0);
+            }
+            this.position = this.trail.len() - 1;
+            if this.page == Page::Search && definition.candidates.is_empty() {
+                this.show_html(&definition.html, &definition.base_url);
+            }
+            this.definition = Some(definition);
+        });
     }
 
     fn show_html(&mut self, html: &str, base: &str) {
@@ -544,7 +581,9 @@ impl Wikit {
         self.dictionary_picker.update(cx, |picker, cx| {
             picker.set_selected_value(&self.selected, window, cx)
         });
-        self.show_html(&definition.html, &definition.base_url);
+        if definition.candidates.is_empty() {
+            self.show_html(&definition.html, &definition.base_url);
+        }
         self.definition = Some(definition);
         self.page = Page::Search;
         cx.notify();
@@ -586,27 +625,39 @@ impl Wikit {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let answer = window.prompt(
-            PromptLevel::Warning,
+        self.confirm_source_removal(
+            Request::RemoveSource { index },
             &format!("Remove {name}?"),
-            Some("Its words can no longer be looked up. You can add it again at any time."),
+            "Its words can no longer be looked up. You can add it again at any time.",
             &["Remove", "Cancel"],
+            window,
             cx,
         );
+    }
+
+    fn confirm_source_removal(
+        &mut self,
+        request: Request,
+        title: &str,
+        detail: &str,
+        buttons: &[&str],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let answer = window.prompt(PromptLevel::Warning, title, Some(detail), buttons, cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
                 let _ = this.update_in(cx, |this, window, cx| {
-                    this.request::<Snapshot>(
-                        Request::RemoveSource { index },
-                        window,
-                        cx,
-                        |this, _, window, cx| {
-                            this.definition = None;
-                            this.trail.clear();
-                            this.position = 0;
-                            this.flash("Source removed", window, cx);
-                        },
-                    )
+                    this.request::<Snapshot>(request, window, cx, |this, _, window, cx| {
+                        this.definition = None;
+                        this.trail.clear();
+                        this.position = 0;
+                        this.dictionary_details = None;
+                        if this.page == Page::DictionaryDetails {
+                            this.navigate(Page::Library, cx);
+                        }
+                        this.flash("已移除词典来源", window, cx);
+                    })
                 });
             }
         })
@@ -626,18 +677,35 @@ impl Wikit {
 
     fn add_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let source = self.source.read(cx).value().trim().to_string();
-        if source.is_empty() {
+        if self.busy || source.is_empty() {
             return;
         }
-        let request = if self.server_mode {
-            Request::AddSource { source }
+        let importing = !self.server_mode;
+        let request = if importing {
+            self.imported_dictionary = None;
+            self.navigate(Page::ImportProgress, cx);
+            if self.import_paths.len() > 1 && self.import_paths[0].to_string_lossy() == source {
+                Request::ImportFiles {
+                    paths: self.import_paths.clone(),
+                }
+            } else {
+                Request::Import { source }
+            }
         } else {
-            Request::Import { source }
+            Request::AddSource { source }
         };
-        self.request::<Snapshot>(request, window, cx, |this, _, window, cx| {
+        self.request::<Snapshot>(request, window, cx, move |this, result, window, cx| {
             this.source
                 .update(cx, |input, cx| input.set_value("", window, cx));
-            this.flash("Dictionary library updated", window, cx);
+            this.import_paths.clear();
+            if importing {
+                this.imported_dictionary = result.imported_dictionary;
+                if this.page == Page::ImportProgress {
+                    this.navigate(Page::ImportSuccess, cx);
+                }
+            } else {
+                this.flash("已连接在线词典", window, cx);
+            }
         });
     }
 
@@ -645,7 +713,7 @@ impl Wikit {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: preview,
-            multiple: false,
+            multiple: !preview,
             prompt: None,
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -661,7 +729,8 @@ impl Wikit {
                             this.source
                                 .update(cx, |input, cx| input.set_value(path, window, cx));
                             this.server_mode = false;
-                            this.page = Page::Library;
+                            this.import_paths = paths;
+                            this.navigate(Page::Library, cx);
                             cx.notify();
                         }
                     });

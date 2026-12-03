@@ -113,7 +113,8 @@ private val darkReaderColors = darkColorScheme(
 )
 
 private val pageTitle = mapOf("Search" to "查词", "Favorites" to "收藏", "History" to "历史",
-    "Library" to "词库", "Preview" to "词条预览", "Notes" to "笔记",
+    "ImportProgress" to "导入与索引进度", "ImportSuccess" to "导入完成", "ImportError" to "导入失败",
+    "Library" to "词库", "DictionaryDetails" to "词典详情", "Preview" to "词条预览", "Notes" to "笔记",
     "NoteDetail" to "词条笔记", "NoteEditor" to "编辑笔记", "LegacyNotes" to "旧版笔记",
     "ReadingPreferences" to "阅读偏好", "Settings" to "设置总览", "Appearance" to "外观", "About" to "关于与版本")
 
@@ -241,7 +242,7 @@ internal fun Reader(model: ReaderModel) {
         when (model.page) {
             "NoteEditor" -> model.cancelNote()
             "NoteDetail", "LegacyNotes" -> model.page = "Notes"
-            "Notes", "Preview", "Settings" -> model.page = "Library"
+            "Notes", "Preview", "Settings", "DictionaryDetails", "ImportProgress", "ImportSuccess", "ImportError" -> model.page = "Library"
             "Appearance", "About" -> model.page = "Settings"
             "ReadingPreferences" -> model.closeReadingPreferences()
             "Search" -> model.clear()
@@ -347,8 +348,8 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
             model.search()
         }
     }
-    if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (model.message.isNotEmpty()) Text(model.message, color = MaterialTheme.colorScheme.primary)
+    if (model.busy && model.page != "ImportProgress") LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (model.message.isNotEmpty() && model.page != "ImportError") Text(model.message, color = MaterialTheme.colorScheme.primary)
     when (model.page) {
         "Search" -> {
             val colors = MaterialTheme.colorScheme
@@ -372,7 +373,7 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next word")
                         }
                     }
-                    model.entry?.takeIf { it.getInt("count") > 0 }?.let { entry ->
+                    model.entry?.takeIf { it.getInt("count") > 0 && it.rows("candidates").isEmpty() }?.let { entry ->
                         val word = entry.getString("word")
                         val book = entry.getString("dictionary")
                         IconButton({ model.editNote(linkCurrent = true) }, enabled = ready) {
@@ -388,11 +389,16 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
                 HorizontalDivider(color = colors.outlineVariant)
             }
             model.entry?.let { entry ->
-                if (entry.getInt("count") == 0) Text("没有找到词条")
+                val candidates = entry.rows("candidates")
+                if (candidates.isNotEmpty()) {
+                    LookupCandidates(candidates, ready) { model.search(entry.getString("dictionary"), it, exact = true) }
+                } else if (entry.getInt("count") == 0) Text("没有找到词条")
                 else EntryView(entry, Modifier.fillMaxWidth().weight(1f))
             }
         }
         "Library" -> Library(model, ready)
+        "DictionaryDetails" -> DictionaryDetailsPage(model, ready)
+        "ImportProgress", "ImportSuccess", "ImportError" -> ImportFlow(model, ready)
         "Notes", "NoteDetail", "NoteEditor", "LegacyNotes", "ReadingPreferences" -> FolioReadingPages(model)
         "Settings", "Appearance", "About" -> FolioSettingsPages(model)
         "Preview" -> {
@@ -425,7 +431,7 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
 
 @Composable
 private fun Library(model: ReaderModel, ready: Boolean) {
-    var source by rememberSaveable { mutableStateOf("") }
+    val source = model.importAddress
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files ->
         if (files.isNotEmpty()) model.importFiles(files)
     }
@@ -433,11 +439,12 @@ private fun Library(model: ReaderModel, ready: Boolean) {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Button({ picker.launch(arrayOf("*/*")) }, enabled = ready) { Text("导入本地文件") }
         Text("选择词典主文件、MDD 和外挂音频。")
-        OutlinedTextField(source, { source = it }, label = { Text("词典文件网址或服务器地址") })
+        OutlinedTextField(source, { model.importAddress = it }, label = { Text("词典文件网址或服务器地址") })
         Row {
-            TextButton({ model.mutate("import", "source" to source.trim()) }, enabled = ready && source.isNotBlank()) { Text("从网址下载") }
+            TextButton({ model.importFrom(source.trim()) }, enabled = ready && source.isNotBlank()) { Text("从网址下载") }
             TextButton({ model.mutate("addSource", "source" to source.trim()) }, enabled = ready && source.isNotBlank()) { Text("连接在线词典") }
         }
+        LibraryDictionaries(model, ready)
         val sources = model.snapshot.optJSONArray("sources")
         repeat(sources?.length() ?: 0) { index ->
             Text(sources!!.getString(index))

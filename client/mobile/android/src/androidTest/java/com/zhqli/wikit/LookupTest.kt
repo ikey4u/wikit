@@ -42,6 +42,15 @@ class LookupTest {
             compose.setContent { Reader(reader) }
             compose.waitUntil(90000) { !reader.busy }
             for ((book, scheme) in books) {
+                compose.onNodeWithText("词库").performClick()
+                val id = book.getString("id")
+                compose.onNodeWithTag("dictionary-details-$id").performClick()
+                compose.waitUntil(30000) { !reader.busy && reader.dictionaryDetails?.optString("id") == id }
+                compose.onNodeWithText(if (scheme == "data:") "本机文件" else "在线服务器").assertIsDisplayed()
+                if (scheme == "data:") compose.onAllNodesWithText("Voices.mdx").assertCountEquals(1)
+                compose.onNodeWithText(if (scheme == "data:") "移除词典" else "移除服务器").performClick()
+                compose.onNodeWithText("取消").performClick()
+                compose.onNodeWithText("返回词库").assertIsDisplayed()
                 compose.runOnUiThread { reader.search(book.getString("id"), "hello") }
                 compose.waitUntil(90000) { !reader.busy && reader.entry?.optString("dictionary") == book.getString("id") }
                 for (id in listOf("packed", "loose")) {
@@ -112,7 +121,7 @@ class LookupTest {
         val selected = mutableListOf<android.net.Uri>()
         val stem = "wikit-test-" + java.util.UUID.randomUUID()
         try {
-            for ((suffix, data) in listOf("index" to "kat\tA\tD\n", "dict" to "cat")) {
+            for ((suffix, data) in listOf("index" to "kat\tA\tD\nkatar\tD\tF\n", "dict" to "catQatar")) {
                 val values = android.content.ContentValues().apply {
                     put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "$stem.$suffix")
                     put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
@@ -125,11 +134,19 @@ class LookupTest {
             compose.runOnUiThread {
                 reader = ReaderModel(context.applicationContext as Application, root)
             }
+            compose.setContent { Reader(reader) }
             compose.waitUntil(30000) { !reader.busy }
             compose.runOnUiThread { reader.importFiles(selected) }
             compose.waitUntil(30000) { !reader.busy }
             val book = reader.snapshot.rows("dictionaries").single { it.getString("name") == stem }
-            compose.runOnUiThread { reader.search(book.getString("id"), "kat") }
+            compose.onNodeWithText("$stem 已就绪").assertExists()
+            assertEquals(book.getString("id"), reader.importedBook?.getString("id"))
+            compose.onNodeWithText("开始查词").performClick()
+            compose.waitUntil(30000) { !reader.busy }
+            compose.runOnUiThread { reader.search(book.getString("id"), "ka") }
+            compose.waitUntil(30000) { !reader.busy }
+            compose.onNodeWithText("katar").assertExists()
+            compose.onNodeWithText("kat").performClick()
             compose.waitUntil(30000) { !reader.busy }
             assertTrue(reader.message, reader.entry?.getString("html")?.contains(">cat</article>") == true)
         } finally {

@@ -160,6 +160,53 @@ where
     list.ok()
 }
 
+/// Extract a short, inert preview for native lookup results.
+pub fn dictionary_excerpt(html: &str) -> String {
+    use html5ever::{
+        QualName, local_name, namespace_url, ns, parse_fragment, tendril::TendrilSink,
+    };
+    use markup5ever_rcdom::{NodeData, RcDom};
+
+    let prefix = &html[..html.floor_char_boundary(8192)];
+    let dom = parse_fragment(
+        RcDom::default(),
+        Default::default(),
+        QualName::new(None, ns!(html), local_name!("body")),
+        vec![],
+    )
+    .one(prefix);
+    let mut stack = vec![dom.document.clone()];
+    let mut excerpt = String::new();
+    while let Some(node) = stack.pop() {
+        match &node.data {
+            NodeData::Element { name, .. }
+                if matches!(
+                    name.local.as_ref(),
+                    "script" | "style" | "template" | "audio"
+                ) =>
+            {
+                continue;
+            }
+            NodeData::Text { contents } => {
+                for word in contents.borrow().split_whitespace() {
+                    if !excerpt.is_empty() {
+                        excerpt.push(' ');
+                    }
+                    excerpt.push_str(word);
+                    if let Some((edge, _)) = excerpt.char_indices().nth(120) {
+                        excerpt.truncate(edge);
+                        excerpt.push('…');
+                        return excerpt;
+                    }
+                }
+            }
+            _ => {}
+        }
+        stack.extend(node.children.borrow().iter().rev().cloned());
+    }
+    excerpt
+}
+
 pub fn normalize_word<S>(word: S) -> String
 where
     S: AsRef<str>,

@@ -20,7 +20,11 @@ impl Page {
             Self::Favorites => IconName::Star,
             Self::History | Self::ClearHistory => IconName::Redo2,
             Self::Notes => IconName::FileText,
-            Self::Library => IconName::FolderClosed,
+            Self::Library
+            | Self::DictionaryDetails
+            | Self::ImportProgress
+            | Self::ImportSuccess
+            | Self::ImportError => IconName::FolderClosed,
             Self::Preview => IconName::SquareTerminal,
             Self::Settings | Self::Appearance | Self::About => IconName::Settings,
             Self::ReadingPreferences => IconName::BookOpen,
@@ -218,6 +222,14 @@ impl Wikit {
         let p = Palette::get(cx);
         let active = self.page == page
             || (page == Page::History && self.page == Page::ClearHistory)
+            || (page == Page::Library
+                && matches!(
+                    self.page,
+                    Page::DictionaryDetails
+                        | Page::ImportProgress
+                        | Page::ImportSuccess
+                        | Page::ImportError
+                ))
             || (page == Page::Settings
                 && matches!(
                     self.page,
@@ -534,7 +546,7 @@ impl Wikit {
                 .iter()
                 .any(|b| b.dictionary == definition.dictionary && b.word == definition.word);
             let (dictionary, word) = (definition.dictionary.clone(), definition.word.clone());
-            if definition.count > 0 {
+            if definition.count > 0 && definition.candidates.is_empty() {
                 toolbar = toolbar.child(
                     quiet_button("write-word-note", "写笔记", IconName::FileText, p, cx).on_click(
                         cx.listener(|this, _, window, cx| {
@@ -587,6 +599,62 @@ impl Wikit {
             }
         }
         let body = match &self.definition {
+            Some(definition) if !definition.candidates.is_empty() => {
+                let mut rows = v_flex().gap(px(2.));
+                for (index, candidate) in definition.candidates.iter().enumerate() {
+                    let bookmark = Bookmark {
+                        dictionary: definition.dictionary.clone(),
+                        word: candidate.word.clone(),
+                    };
+                    rows = rows.child(
+                        Button::new(("lookup-candidate", index))
+                            .ghost()
+                            .w_full()
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.lookup_entry(Some(bookmark.clone()), true, window, cx);
+                            }))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .gap(px(10.))
+                                    .justify_between()
+                                    .child(
+                                        v_flex()
+                                            .min_w_0()
+                                            .gap(px(4.))
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(candidate.word.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .text_color(p.muted)
+                                                    .text_ellipsis()
+                                                    .child(candidate.excerpt.clone()),
+                                            ),
+                                    )
+                                    .child(icon(IconName::ChevronRight, 15.).text_color(p.muted)),
+                            ),
+                    );
+                }
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(10.))
+                    .child(heading("查询结果", "当前词典", p))
+                    .child(
+                        div()
+                            .id("lookup-candidates")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(rows),
+                    )
+                    .into_any_element()
+            }
             Some(definition) if definition.count == 0 => {
                 let action = Button::new("no-result-library")
                     .label("管理词典")
@@ -1162,6 +1230,9 @@ impl Wikit {
                             .gap(px(16.))
                             .pb(px(24.))
                             .child(add)
+                            .when(!self.data.dictionaries.is_empty(), |page| {
+                                page.child(self.library_dictionaries(cx))
+                            })
                             .child(list)
                             .child(appearance),
                     ),
@@ -1290,7 +1361,10 @@ impl Render for Wikit {
             window.focus(&self.focus, cx);
         }
         let showing_html = (self.page == Page::Search
-            && self.definition.as_ref().is_some_and(|d| d.count > 0))
+            && self
+                .definition
+                .as_ref()
+                .is_some_and(|d| d.count > 0 && d.candidates.is_empty()))
             || (self.page == Page::Preview && self.preview.is_some());
         self.browser.visible(showing_html);
         let body = match self.page {
@@ -1300,6 +1374,8 @@ impl Render for Wikit {
             Page::ClearHistory => self.clear_history(cx),
             Page::Notes => self.notes_page(cx),
             Page::Library => self.library(cx),
+            Page::DictionaryDetails => self.dictionary_details_page(cx),
+            Page::ImportProgress | Page::ImportSuccess | Page::ImportError => self.import_flow(cx),
             Page::Preview => self.preview_page(cx),
             Page::Settings | Page::Appearance | Page::About => self.settings_page(cx),
             Page::ReadingPreferences => self.reading_preferences(cx),
@@ -1308,32 +1384,35 @@ impl Render for Wikit {
             .flex_1()
             .min_h_0()
             .gap(px(12.))
-            .when(!self.error.is_empty(), |column| {
-                column.child(
-                    h_flex()
-                        .gap_2()
-                        .pl(px(12.))
-                        .pr(px(4.))
-                        .py(px(4.))
-                        .rounded(px(10.))
-                        .bg(cx.theme().danger.opacity(0.08))
-                        .text_color(cx.theme().danger)
-                        .text_size(px(12.))
-                        .child(icon(IconName::CircleAlert, 16.))
-                        .child(div().flex_1().child(self.error.clone()))
-                        .child(
-                            Button::new("dismiss-error")
-                                .ghost()
-                                .small()
-                                .icon(IconName::Close)
-                                .accessibility_label("Dismiss error")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.error.clear();
-                                    cx.notify();
-                                })),
-                        ),
-                )
-            })
+            .when(
+                !self.error.is_empty() && self.page != Page::ImportError,
+                |column| {
+                    column.child(
+                        h_flex()
+                            .gap_2()
+                            .pl(px(12.))
+                            .pr(px(4.))
+                            .py(px(4.))
+                            .rounded(px(10.))
+                            .bg(cx.theme().danger.opacity(0.08))
+                            .text_color(cx.theme().danger)
+                            .text_size(px(12.))
+                            .child(icon(IconName::CircleAlert, 16.))
+                            .child(div().flex_1().child(self.error.clone()))
+                            .child(
+                                Button::new("dismiss-error")
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::Close)
+                                    .accessibility_label("Dismiss error")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.error.clear();
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                },
+            )
             .child(body);
         v_flex()
             .size_full()

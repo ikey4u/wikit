@@ -29,7 +29,10 @@ final class PronunciationTests: XCTestCase {
       app.buttons[action].tap()
     }
     enterSource(download, using: "download-dictionary")
-    XCTAssertTrue(app.buttons["移除"].firstMatch.waitForExistence(timeout: 45))
+    XCTAssertTrue(app.buttons["查看词典"].waitForExistence(timeout: 45))
+    saveScreenshot("\(device)-import-success")
+    app.buttons["查看词典"].tap()
+    XCTAssertTrue(app.staticTexts["Voices.mdx"].waitForExistence(timeout: 20))
     app.terminate()
     app.launch()
     let picker = app.buttons["dictionary-picker"]
@@ -48,15 +51,36 @@ final class PronunciationTests: XCTestCase {
       app.swipeUp()
     }
     XCTAssertTrue(registered.waitForExistence(timeout: 30))
+    for origin in ["在线", "本地"] {
+      let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@",
+        "dictionary-details-", "Voices · \(origin)")).firstMatch
+      if !row.isHittable { app.swipeDown() }
+      XCTAssertTrue(row.waitForExistence(timeout: 10))
+      row.tap()
+      XCTAssertTrue(app.staticTexts[origin == "在线" ? "在线服务器" : "本机文件"].waitForExistence(timeout: 20))
+      if origin == "本地" { XCTAssertTrue(app.staticTexts["Voices.mdx"].exists) }
+      let remove = app.buttons[origin == "在线" ? "移除服务器" : "移除词典"]
+      remove.tap()
+      let cancel = app.alerts.buttons["取消"]
+      XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+      cancel.tap()
+      saveScreenshot("\(device)-dictionary-\(origin == "在线" ? "online" : "local")")
+      app.buttons["dictionary-detail-back"].tap()
+    }
     app.terminate()
     app.launch()
 
     let query = app.textFields["lookup-query"]
     XCTAssertTrue(query.waitForExistence(timeout: 30))
     query.tap()
-    query.typeText("hello")
-    XCTAssertEqual(query.value as? String, "hello")
+    query.typeText("hell")
+    XCTAssertEqual(query.value as? String, "hell")
     app.buttons["lookup-submit"].tap()
+    let candidate = app.buttons["lookup-candidate-hello"]
+    XCTAssertTrue(candidate.waitForExistence(timeout: 20))
+    saveScreenshot("\(device)-results")
+    candidate.tap()
+    XCTAssertEqual(query.value as? String, "hello")
     func checkEntry(_ source: String) {
       let web = app.webViews.firstMatch
       XCTAssertTrue(web.staticTexts["\(source) greeting from Voices."].waitForExistence(timeout: 30))
@@ -120,10 +144,17 @@ final class PronunciationTests: XCTestCase {
     saveScreenshot("\(device)-note-editor")
     let editor = app.textViews["word-note-text"]
     XCTAssertTrue(editor.waitForExistence(timeout: 10))
+    let dismissEditor = app.buttons["完成输入"]
     editor.tap()
+    if !dismissEditor.waitForExistence(timeout: 3) {
+      editor.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.20)).tap()
+    }
+    XCTAssertTrue(dismissEditor.waitForExistence(timeout: 10))
     editor.typeText("Personal entry note")
-    XCTAssertTrue((editor.value as? String)?.contains("Personal entry note") == true)
-    app.buttons["完成输入"].tap()
+    let typed = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "value CONTAINS %@", "Personal entry note"), object: editor)
+    XCTAssertEqual(XCTWaiter.wait(for: [typed], timeout: 10), .completed)
+    dismissEditor.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
     let saveNote = app.buttons["保存笔记"]
     XCTAssertTrue(saveNote.isHittable)

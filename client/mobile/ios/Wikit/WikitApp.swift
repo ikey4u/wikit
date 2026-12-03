@@ -43,6 +43,7 @@ struct ReaderView: View {
   @State private var pickingFile = false
   @State private var choosingDictionary = false
   @State private var removeIndex: Int?
+  @State private var confirmingDictionaryRemoval = false
   @State private var clearHistory = false
   @State private var started = false
   @FocusState private var editingQuery: Bool
@@ -50,8 +51,8 @@ struct ReaderView: View {
   @Environment(\.horizontalSizeClass) private var sizeClass
   @State private var libraryPage = Page.library
   private let libraryDestinations: [Page] = [
-    .library, .addSource, .notes, .noteDetail, .noteEditor, .legacyNotes, .preview, .settings,
-    .readingPreferences, .appearance, .about
+    .library, .dictionary, .addSource, .notes, .noteDetail, .noteEditor, .legacyNotes, .preview, .settings,
+    .readingPreferences, .appearance, .about, .importProgress, .importSuccess, .importError
   ]
 
   private var tab: Binding<Page> {
@@ -151,12 +152,14 @@ struct ReaderView: View {
         }
         .frame(minHeight: 53)
       }
-      if reader.busy { ProgressView().accessibilityLabel("Loading") }
-      if !reader.message.isEmpty { Text(reader.message).foregroundStyle(.secondary) }
+      if reader.busy && destination != .importProgress { ProgressView().accessibilityLabel("Loading") }
+      if !reader.message.isEmpty && destination != .importError { Text(reader.message).foregroundStyle(.secondary) }
       switch destination {
       case .search: search
       case .library: library
+      case .dictionary: dictionaryDetails
       case .addSource: sourceForm
+      case .importProgress, .importSuccess, .importError: importFlow(destination)
       case .favorites, .history: bookmarks(destination)
       case .notes, .noteDetail, .noteEditor, .legacyNotes, .readingPreferences:
         FolioReadingPages(reader: reader)
@@ -180,7 +183,8 @@ struct ReaderView: View {
     .foregroundColor(FolioColors.ink).background(FolioColors.canvas).disabled(reader.busy)
     .navigationTitle(destination.rawValue)
     .navigationBarHidden(sizeClass == .compact && [
-      .search, .appearance, .about, .noteDetail, .noteEditor, .legacyNotes, .readingPreferences,
+      .search, .dictionary, .appearance, .about, .noteDetail, .noteEditor, .legacyNotes, .readingPreferences,
+      .importProgress, .importSuccess, .importError,
     ].contains(destination))
     .toolbar {
       if [.addSource, .notes, .preview, .settings].contains(destination) {
@@ -210,7 +214,7 @@ struct ReaderView: View {
             .disabled(!reader.canAdvance)
         }
         if let entry = reader.entry, let word = entry.word, let book = entry.dictionary,
-          (entry.count ?? 0) > 0
+          (entry.count ?? 0) > 0, (entry.candidates ?? []).isEmpty
         {
           readingButton("写笔记", "square.and.pencil") {
             reader.editNote(for: reader.currentEntry)
@@ -224,7 +228,34 @@ struct ReaderView: View {
       .tint(.primary)
       Divider()
       if let entry = reader.entry {
-        if entry.count == 0 {
+        if let candidates = entry.candidates, !candidates.isEmpty, let dictionary = entry.dictionary {
+          VStack(alignment: .leading, spacing: 10) {
+            pageHeading("查询结果")
+            Text("当前词典").font(.caption).foregroundStyle(FolioColors.dim)
+            ScrollView {
+              LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(candidates) { candidate in
+                  Button {
+                    reader.run { try await reader.lookup(dictionary, candidate.word, exact: true) }
+                  } label: {
+                    HStack {
+                      VStack(alignment: .leading, spacing: 5) {
+                        Text(candidate.word).fontWeight(.semibold)
+                        if !candidate.excerpt.isEmpty {
+                          Text(candidate.excerpt).font(.subheadline).foregroundStyle(FolioColors.dim).lineLimit(2)
+                        }
+                      }
+                      Spacer()
+                      Image(systemName: "chevron.right").font(.caption2).foregroundStyle(FolioColors.dim)
+                    }.padding(.vertical, 12).contentShape(Rectangle())
+                  }.buttonStyle(.plain)
+                    .accessibilityIdentifier("lookup-candidate-\(candidate.word)")
+                  Divider()
+                }
+              }
+            }
+          }
+        } else if entry.count == 0 {
           Text("没有找到词条").foregroundStyle(.secondary)
         } else {
           EntryView(document: entry).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -412,7 +443,7 @@ struct ReaderView: View {
           if !books.isEmpty {
             Section(online ? "在线词典" : "本地词典") {
               ForEach(books) { book in
-                Button { reader.choose(book.id) } label: {
+                Button { reader.showDictionary(book.id) } label: {
                   Label {
                     VStack(alignment: .leading, spacing: 3) {
                       Text(book.name)
@@ -422,6 +453,8 @@ struct ReaderView: View {
                     Image(systemName: online ? "globe" : "internaldrive")
                   }
                 }
+                .accessibilityLabel("\(book.name) · \(online ? "在线" : "本地")")
+                .accessibilityIdentifier("dictionary-details-\(book.id)")
                 .listRowBackground(FolioColors.paper)
               }
             }
@@ -463,6 +496,51 @@ struct ReaderView: View {
     }
   }
 
+  @ViewBuilder private var dictionaryDetails: some View {
+    if let details = reader.dictionaryDetails {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 14) {
+          HStack {
+            pageHeading(details.name)
+            Button("查词") { reader.choose(details.id) }
+              .buttonStyle(.borderedProminent)
+              .accessibilityIdentifier("dictionary-detail-lookup")
+          }
+          metadataRow("来源", details.server == nil ? "本机文件" : "在线服务器")
+          if let server = details.server { metadataRow("服务器", server) }
+          if let filename = details.filename { metadataRow("词典文件", filename) }
+          if let format = details.format { metadataRow("格式", format) }
+          if !details.companions.isEmpty { metadataRow("配套文件", details.companions.joined(separator: "、")) }
+          HStack {
+            Button("返回词库") { reader.page = .library }
+              .accessibilityIdentifier("dictionary-detail-back")
+            Spacer()
+            Button(details.server == nil ? "移除词典" : "移除服务器", role: .destructive) {
+              confirmingDictionaryRemoval = true
+            }
+          }.buttonStyle(.bordered)
+        }
+      }
+      .alert(details.server == nil ? "移除这部词典？" : "移除这个服务器？", isPresented: $confirmingDictionaryRemoval) {
+        Button("取消", role: .cancel) {}
+        Button("确认移除", role: .destructive) { reader.removeDictionarySource(details.id) }
+      } message: {
+        Text(details.server == nil ? "词典会从词库中移除。" : "此服务器上的 \(details.sourceCount) 部词典将从词库中移除。")
+      }
+    }
+  }
+
+  private func metadataRow(_ label: String, _ value: String) -> some View {
+    VStack(spacing: 10) {
+      Divider()
+      HStack(alignment: .firstTextBaseline) {
+        Text(label).fontWeight(.medium)
+        Spacer()
+        Text(value).foregroundStyle(FolioColors.dim).multilineTextAlignment(.trailing)
+      }
+    }
+  }
+
   private var sourceForm: some View {
     VStack(alignment: .leading, spacing: 16) {
       if sizeClass == .regular { pageHeading("添加词典") }
@@ -489,8 +567,7 @@ struct ReaderView: View {
         let files = try result.get()
         let scoped = files.filter { $0.startAccessingSecurityScopedResource() }
         defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
-        try await reader.mutate("importFiles", ["paths": files.map { $0.path }])
-        reader.page = .library
+        try await reader.importDictionary("importFiles", ["paths": files.map { $0.path }])
       }
     }
   }
@@ -498,9 +575,46 @@ struct ReaderView: View {
   private func addSource(_ action: String) {
     let address = source.trimmingCharacters(in: .whitespacesAndNewlines)
     reader.run {
-      try await reader.mutate(action, ["source": address])
+      if action == "import" {
+        try await reader.importDictionary(action, ["source": address])
+      } else {
+        try await reader.mutate(action, ["source": address])
+        reader.page = .library
+      }
       source = ""
-      reader.page = .library
+    }
+  }
+
+  @ViewBuilder private func importFlow(_ page: Page) -> some View {
+    VStack(alignment: .leading, spacing: 14) {
+      pageHeading(page.rawValue)
+      let titles = ["选择来源", "检查与索引", "完成"]
+      HStack(spacing: 14) {
+        ForEach(Array(titles.enumerated()), id: \.offset) { step, label in
+          Label(label, systemImage: step == 0 || page == .importSuccess ? "checkmark.circle.fill" : "circle")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(step == 2 && page != .importSuccess ? FolioColors.dim : FolioColors.accent)
+        }
+      }
+      Divider()
+      if page == .importProgress {
+        ProgressView("正在检查文件并建立索引")
+      } else if page == .importSuccess {
+        Text(reader.importedBook.map { "\($0.name) 已就绪" } ?? "词典已就绪").font(.headline)
+        Text("已完成文件检查和注册。").foregroundStyle(FolioColors.dim)
+        HStack {
+          if let book = reader.importedBook {
+            Button("查看词典") { reader.showDictionary(book.id) }
+            Button("开始查词") { reader.choose(book.id) }.buttonStyle(.borderedProminent)
+          }
+          Button("返回词库") { reader.page = .library }
+        }
+      } else {
+        Text("无法导入词典").font(.headline)
+        if !reader.message.isEmpty { Text(reader.message).foregroundStyle(FolioColors.dim) }
+        Button("重新导入") { reader.page = .addSource }.buttonStyle(.borderedProminent)
+        Button("返回词库") { reader.page = .library }
+      }
     }
   }
 

@@ -11,7 +11,11 @@ enum Page: String, CaseIterable {
   case legacyNotes = "旧版笔记"
   case readingPreferences = "阅读偏好"
   case library = "词库"
+  case dictionary = "词典详情"
   case addSource = "添加词典"
+  case importProgress = "导入与索引进度"
+  case importSuccess = "导入完成"
+  case importError = "导入失败"
   case preview = "预览"
   case settings = "设置"
   case appearance = "外观"
@@ -26,6 +30,8 @@ final class Reader: ObservableObject {
   @Published var selected = ""
   @Published var entry: Document?
   @Published var preview: Document?
+  @Published private(set) var dictionaryDetails: DictionaryDetails?
+  @Published private(set) var importedBook: Book?
   @Published var notes = ""
   @Published var openedNote: UInt32?
   @Published var noteTitle = ""
@@ -39,7 +45,8 @@ final class Reader: ObservableObject {
   }
 
   var currentEntry: Bookmark? {
-    guard let entry, (entry.count ?? 0) > 0, let dictionary = entry.dictionary, let word = entry.word
+    guard let entry, (entry.count ?? 0) > 0, (entry.candidates ?? []).isEmpty,
+      let dictionary = entry.dictionary, let word = entry.word
     else { return nil }
     return Bookmark(word: word, dictionary: dictionary)
   }
@@ -82,7 +89,11 @@ final class Reader: ObservableObject {
     return try await Task.detached { try service.request(action, args, as: type) }.value
   }
   func refresh() async throws {
-    catalog = try await call("snapshot", as: Catalog.self)
+    applyCatalog(try await call("snapshot", as: Catalog.self))
+  }
+
+  private func applyCatalog(_ value: Catalog) {
+    catalog = value
     selected =
       catalog.dictionaries.contains { $0.id == catalog.selected }
       ? catalog.selected : catalog.dictionaries.first?.id ?? ""
@@ -91,15 +102,29 @@ final class Reader: ObservableObject {
     }
     message = catalog.errors.joined(separator: "\n")
   }
+
+  func importDictionary(_ action: String, _ fields: [String: Any]) async throws {
+    importedBook = nil
+    page = .importProgress
+    do {
+      let result = try await call(action, fields, as: Catalog.self)
+      applyCatalog(result)
+      importedBook = result.dictionaries.first { $0.id == result.importedDictionary }
+      if page == .importProgress { page = .importSuccess }
+    } catch {
+      if page == .importProgress { page = .importError }
+      throw error
+    }
+  }
   func start() {
     run {
       try await self.refresh()
       self.notes = self.catalog.notes
     }
   }
-  func lookup(_ dictionary: String, _ word: String) async throws {
+  func lookup(_ dictionary: String, _ word: String, exact: Bool = false) async throws {
     let next = try await call(
-      "lookup", ["dictionary": dictionary, "word": word], as: Document.self)
+      exact ? "lookupHeadword" : "lookup", ["dictionary": dictionary, "word": word], as: Document.self)
     trail = Array((Array(trail.prefix(position + 1)) + [next]).suffix(50))
     browse(trail.count - 1)
     try await refresh()
@@ -130,6 +155,23 @@ final class Reader: ObservableObject {
     _ = try await call(action, args, as: Acknowledgment.self)
     try await refresh()
     if action == "saveNotes" { message = "Notes saved" }
+  }
+
+  func showDictionary(_ id: String) {
+    run {
+      self.dictionaryDetails = try await self.call("dictionaryDetails", ["dictionary": id], as: DictionaryDetails.self)
+      self.page = .dictionary
+    }
+  }
+
+  func removeDictionarySource(_ id: String) {
+    run {
+      try await self.mutate("removeDictionarySource", ["dictionary": id])
+      self.trail.removeAll()
+      self.position = -1
+      self.dictionaryDetails = nil
+      self.page = .library
+    }
   }
   func showNote(_ note: WordNote) {
     openedNote = note.id
