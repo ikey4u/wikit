@@ -12,6 +12,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -353,6 +354,7 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val view = LocalView.current
+    val recoveryFocus = remember { FocusRequester() }
     val dismissKeyboard = {
         keyboard?.hide()
         focus.clearFocus(force = true)
@@ -360,9 +362,10 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
             WindowCompat.getInsetsController(window, view).hide(WindowInsetsCompat.Type.ime())
         }
     }
-    LaunchedEffect(model.entry, model.failedLookupServer) {
+    LaunchedEffect(model.entry, model.failedLookupServer, model.page) {
         if (model.entry != null || model.failedLookupServer != null) {
             dismissKeyboard()
+            if (model.page == "Search" && model.failedLookupServer != null) recoveryFocus.requestFocus()
         }
     }
     val submit = {
@@ -413,7 +416,8 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
             }
             model.failedLookupServer?.let { server ->
                 val local = books.firstOrNull { it.server == null }
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 18.dp),
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 18.dp)
+                    .focusRequester(recoveryFocus).focusable(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("在线词典连接失败", style = MaterialTheme.typography.headlineSmall)
                     Text("无法访问 $server。查询词已保留。", color = colors.onSurfaceVariant)
