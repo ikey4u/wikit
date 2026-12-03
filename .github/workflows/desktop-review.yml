@@ -20,6 +20,10 @@ on:
         options:
           - macos-15
           - macos-26
+      macos_removal_only:
+        description: Capture the macOS dictionary removal confirmation only
+        type: boolean
+        default: false
 permissions:
   actions: read
   contents: read
@@ -44,8 +48,11 @@ jobs:
         if: runner.os == 'Windows'
         run: python scripts/verify-windows-desktop.py package windows-window.png desktop-review
       - name: Verify extracted macOS application and capture navigation
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !inputs.macos_removal_only
         run: python scripts/verify-macos-desktop.py package/wikit-*-macos-arm64.zip macos-window.png --review-dir desktop-review
+      - name: Capture destructive action confirmation on macOS
+        if: runner.os == 'macOS' && inputs.macos_removal_only
+        run: python scripts/verify-macos-desktop.py package/wikit-*-macos-arm64.zip macos-window.png --review-dir desktop-review --removal-only
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

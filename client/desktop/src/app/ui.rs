@@ -64,14 +64,21 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 
 /// Centre a page in a column of at most `width` points.
 fn column(width: f32, child: impl IntoElement) -> Div {
-    h_flex().flex_1().min_h_0().w_full().justify_center().child(
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .h_full()
-            .max_w(px(width))
-            .child(child),
-    )
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .w_full()
+        .justify_center()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .h_full()
+                .max_w(px(width))
+                .child(child),
+        )
 }
 
 impl Wikit {
@@ -1083,13 +1090,14 @@ impl Wikit {
                                 div()
                                     .text_size(px(14.))
                                     .font_weight(FontWeight::MEDIUM)
+                                    .truncate()
                                     .child(name),
                             )
                             .child(
                                 div()
                                     .text_size(px(11.))
                                     .text_color(p.muted)
-                                    .text_ellipsis()
+                                    .truncate()
                                     .child(source.clone()),
                             ),
                     )

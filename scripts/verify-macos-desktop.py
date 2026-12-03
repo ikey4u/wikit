@@ -76,7 +76,7 @@ for window in windows {
 """
 
 
-def capture_pages(locator, pid, window, entry, output, work, fixture):
+def capture_pages(locator, pid, window, entry, output, work, fixture, removal_only=False):
     def active_region():
         query = subprocess.run([locator, str(pid), window], text=True, capture_output=True, timeout=5)
         number, _, region = query.stdout.strip().partition(" ")
@@ -126,6 +126,18 @@ def capture_pages(locator, pid, window, entry, output, work, fixture):
         return key("paste")
 
     try:
+        if removal_only:
+            output.mkdir(parents=True, exist_ok=True)
+            for x, y in [(60, 320), (width - 66, 205), (width - 59, 347)]:
+                if not click(x, y):
+                    raise RuntimeError("The Wikit window lost focus before opening the removal prompt")
+                time.sleep(0.8)
+            confirmation = screenshot()
+            if confirmation is None:
+                raise RuntimeError("Could not capture the macOS removal prompt")
+            confirmation.save(output / "remove-source.png")
+            key("escape")
+            return
         if fixture is None:
             output.mkdir(parents=True, exist_ok=True)
             entry.save(output / "welcome.png")
@@ -171,7 +183,7 @@ def capture_empty(locator, binary, output, work):
                 app.terminate()
 
 
-def capture(archive: Path, screenshot: Path, review: Path | None = None) -> None:
+def capture(archive: Path, screenshot: Path, review: Path | None = None, removal_only=False) -> None:
     fixture = Path(__file__).resolve().parents[1] / "client/desktop/tests/fixtures/lookup/smoke.wikit"
     with tempfile.TemporaryDirectory(prefix="wikit-mac-window-") as work:
         root = Path(work)
@@ -185,7 +197,8 @@ def capture(archive: Path, screenshot: Path, review: Path | None = None) -> None
         state.mkdir()
         if review is not None:
             seed_notes(state)
-            capture_empty(locator, binary, review, root)
+            if not removal_only:
+                capture_empty(locator, binary, review, root)
         with subprocess.Popen([binary, "--data-dir", state, "--dictionary", fixture,
                                "--word", "hello"]) as app:
             try:
@@ -211,7 +224,8 @@ def capture(archive: Path, screenshot: Path, review: Path | None = None) -> None
                                     if contains_artwork(capture):
                                         screenshot.write_bytes(capture_path.read_bytes())
                                         if review is not None:
-                                            capture_pages(locator, app.pid, window, capture, review, root, fixture)
+                                            capture_pages(locator, app.pid, window, capture, review, root,
+                                                          fixture, removal_only=removal_only)
                                         return
                                 # Keep the last actual window capture for diagnosis.
                                 if kind == "-l":
@@ -232,5 +246,8 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     parser.add_argument("screenshot", type=Path)
     parser.add_argument("--review-dir", type=Path)
+    parser.add_argument("--removal-only", action="store_true")
     args = parser.parse_args()
-    capture(args.archive.resolve(), args.screenshot.resolve(), args.review_dir)
+    if args.removal_only and args.review_dir is None:
+        parser.error("--removal-only requires --review-dir")
+    capture(args.archive.resolve(), args.screenshot.resolve(), args.review_dir, args.removal_only)
