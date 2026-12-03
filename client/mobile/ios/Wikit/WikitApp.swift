@@ -51,7 +51,7 @@ struct ReaderView: View {
   @State private var libraryPage = Page.library
   private let libraryDestinations: [Page] = [
     .library, .addSource, .notes, .noteDetail, .noteEditor, .legacyNotes, .preview, .settings,
-    .readingPreferences
+    .readingPreferences, .appearance, .about
   ]
 
   private var tab: Binding<Page> {
@@ -163,6 +163,8 @@ struct ReaderView: View {
       case .settings:
         pageHeading("设置总览")
         settings
+      case .appearance: appearance
+      case .about: about
       case .preview:
         TextField("HTML file or folder", text: $previewPath).textFieldStyle(.roundedBorder)
         Button("刷新预览") { reader.run { try await reader.openPreview(previewPath) } }
@@ -498,38 +500,87 @@ struct ReaderView: View {
   }
 
   private var settings: some View {
-    List {
-      Section("外观与主题") { appearancePicker.listRowBackground(FolioColors.paper) }
-      Section("阅读偏好") {
-        Button { reader.openReadingPreferences() } label: {
-          Label("字号、行间距与词典样式", systemImage: "textformat.size")
-        }.listRowBackground(FolioColors.paper)
-      }
-      Section("服务器连接") {
-        Button { reader.page = .library } label: { Label("管理词典来源", systemImage: "globe") }
-          .listRowBackground(FolioColors.paper)
-      }
-      Section("关于 Wikit") {
-        Label(
-          "Wikit " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""),
-          systemImage: "book"
-        )
-        .listRowBackground(FolioColors.paper)
-        Link("项目主页", destination: URL(string: "https://github.com/ikey4u/wikit")!)
-          .listRowBackground(FolioColors.paper)
+    ScrollView {
+      VStack(spacing: 10) {
+        settingsRow("外观与主题", "跟随系统、浅色、深色") { reader.page = .appearance }
+          .accessibilityIdentifier("settings-appearance")
+        settingsRow("阅读偏好", "字号、行间距与词典样式", action: reader.openReadingPreferences)
+          .accessibilityIdentifier("settings-reading")
+        settingsRow("服务器连接", "管理远程词典来源") { reader.page = .library }
+        settingsRow("关于 Wikit", "版本、协议与项目说明") { reader.page = .about }
+          .accessibilityIdentifier("settings-about")
       }
     }
-    .listStyle(.plain)
   }
 
-  private var appearancePicker: some View {
-    Picker("外观", selection: Binding(
-      get: { reader.catalog.appearance },
-      set: { value in reader.run { try await reader.mutate("appearance", ["appearance": value]) } }
-    )) {
-      Text("跟随系统").tag("system")
-      Text("浅色").tag("light")
-      Text("深色").tag("dark")
+  private func settingsRow(_ title: String, _ description: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      HStack(spacing: 16) {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(title).fontWeight(.semibold)
+          Text(description).font(.caption).foregroundStyle(FolioColors.dim)
+        }
+        Spacer()
+        Image(systemName: "arrow.right").font(.caption).foregroundStyle(FolioColors.accent)
+      }
+      .padding(14)
+      .background(FolioColors.paper, in: RoundedRectangle(cornerRadius: 8))
+      .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(FolioColors.line))
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("\(title)，\(description)")
+  }
+
+  private var appearance: some View {
+    VStack(alignment: .leading, spacing: 15) {
+      pageHeading("外观")
+      Text("显示模式").font(.subheadline.weight(.semibold))
+      Picker("显示模式", selection: Binding(
+        get: { reader.catalog.appearance },
+        set: { value in reader.run { try await reader.mutate("appearance", ["appearance": value]) } }
+      )) {
+        Text("跟随系统").tag("system")
+        Text("浅色").tag("light")
+        Text("深色").tag("dark")
+      }.pickerStyle(.segmented)
+      Button("预览夜间词条") {
+        reader.run {
+          try await reader.mutate("appearance", ["appearance": "dark"])
+          if reader.currentEntry == nil, let recent = reader.catalog.history.first {
+            try await reader.lookup(recent.dictionary, recent.word)
+          } else {
+            reader.page = .search
+          }
+        }
+      }.buttonStyle(.bordered)
+        .disabled(reader.currentEntry == nil && reader.catalog.history.isEmpty)
+      Button("返回设置") { reader.page = .settings }
+    }
+  }
+
+  private var about: some View {
+    let details = [
+      ("版本", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""),
+      ("平台", UIDevice.current.userInterfaceIdiom == .pad ? "iPadOS" : "iOS"),
+      ("词典格式", "Wikit、MDX、StarDict、DICT、XDXF"),
+      ("数据位置", "当前设备本地"),
+      ("开源协议", "MIT"),
+    ]
+    return ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        pageHeading("关于与版本")
+        Text("本地优先的词典工具").foregroundStyle(FolioColors.dim)
+        ForEach(details, id: \.0) { label, value in
+          HStack(alignment: .firstTextBaseline) {
+            Text(label).fontWeight(.medium)
+            Spacer()
+            Text(value).foregroundStyle(FolioColors.dim)
+          }
+        }
+        Divider()
+        Link("项目主页", destination: URL(string: "https://github.com/ikey4u/wikit")!)
+        Button("返回设置") { reader.page = .settings }
+      }
     }
   }
 
@@ -542,10 +593,13 @@ struct ReaderView: View {
       if history && !items.isEmpty {
         Button("清空历史", role: .destructive) { clearHistory = true }
           .buttonStyle(.bordered)
-          .confirmationDialog("清空历史记录？", isPresented: $clearHistory) {
-            Button("清空", role: .destructive) {
+          .alert("清空这台设备的浏览记录？", isPresented: $clearHistory) {
+            Button("确认清空", role: .destructive) {
               reader.run { try await reader.mutate("clearHistory") }
             }
+            Button("保留记录", role: .cancel) {}
+          } message: {
+            Text("将移除当前设备的 \(items.count) 条浏览记录。保留已收藏的词条和笔记。")
           }
       }
     }

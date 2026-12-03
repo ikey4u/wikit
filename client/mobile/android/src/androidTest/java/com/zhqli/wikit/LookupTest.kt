@@ -186,6 +186,11 @@ class LookupTest {
             compose.onNodeWithText("打开词条").performClick()
             compose.waitUntil(10000) { !reader.busy && reader.page == "Search" }
             assertEquals(books[1], reader.entry?.optString("dictionary"))
+            compose.onNodeWithText("历史").performClick()
+            compose.onNodeWithText("清空历史").performClick()
+            compose.onNodeWithText("保留记录").performClick()
+            compose.onNodeWithText("清空历史").assertIsDisplayed()
+            assertTrue(DictionaryService.call(root, "snapshot").rows("history").isNotEmpty())
         } finally { root.deleteRecursively() }
     }
 }

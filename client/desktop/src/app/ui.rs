@@ -18,7 +18,7 @@ impl Page {
         match self {
             Self::Search => IconName::Search,
             Self::Favorites => IconName::Star,
-            Self::History => IconName::Redo2,
+            Self::History | Self::ClearHistory => IconName::Redo2,
             Self::Notes => IconName::FileText,
             Self::Library => IconName::FolderClosed,
             Self::Preview => IconName::SquareTerminal,
@@ -47,14 +47,6 @@ fn quiet_button(
         )
         .size(px(32.))
         .rounded(px(8.))
-}
-
-fn shortcut(key: &str) -> String {
-    if cfg!(target_os = "macos") {
-        format!("⌘ {key}")
-    } else {
-        format!("Ctrl {key}")
-    }
 }
 
 fn plural(count: usize, one: &str, many: &str) -> String {
@@ -223,7 +215,8 @@ impl Wikit {
 
     fn nav_item(&self, page: Page, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::get(cx);
-        let active = self.page == page;
+        let active =
+            self.page == page || (page == Page::History && self.page == Page::ClearHistory);
         let count = match page {
             Page::Favorites => self.data.favorites.len(),
             Page::History => self.data.history.len(),
@@ -745,16 +738,11 @@ impl Wikit {
                     Button::new("clear-history")
                         .small()
                         .ghost()
-                        .label("Clear history")
+                        .label("清空历史")
                         .text_color(p.muted)
                         .disabled(self.busy)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.request::<serde_json::Value>(
-                                Request::ClearHistory,
-                                window,
-                                cx,
-                                |this, _, window, cx| this.flash("History cleared", window, cx),
-                            )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.navigate(Page::ClearHistory, cx);
                         })),
                 )
             });
@@ -810,6 +798,72 @@ impl Wikit {
             .child(header)
             .child(body)
             .into_any_element()
+    }
+
+    fn clear_history(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::get(cx);
+        let mut details = v_flex();
+        for (label, value) in [
+            ("范围", "当前设备".into()),
+            ("记录数", format!("{} 条", self.data.history.len())),
+            ("可恢复性", "清空后不可恢复".into()),
+        ] {
+            details = details.child(
+                h_flex()
+                    .justify_between()
+                    .gap(px(12.))
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(p.line)
+                    .child(div().text_color(p.muted).child(label))
+                    .child(value),
+            );
+        }
+        column(
+            COLUMN,
+            v_flex()
+                .gap(px(16.))
+                .child(heading("清空历史确认", "", p))
+                .child(
+                    panel(p)
+                        .p(px(18.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .child(self.section("清空这台设备的浏览记录？", p))
+                        .child(
+                            div()
+                                .text_color(p.muted)
+                                .child("将移除全部浏览历史。保留已收藏的词条和笔记。"),
+                        )
+                        .child(details)
+                        .child(
+                            h_flex()
+                                .gap(px(8.))
+                                .child(Button::new("keep-history").label("保留记录").on_click(
+                                    cx.listener(|this, _, _, cx| this.navigate(Page::History, cx)),
+                                ))
+                                .child(
+                                    Button::new("confirm-clear-history")
+                                        .label("确认清空")
+                                        .primary()
+                                        .disabled(self.busy)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.request::<serde_json::Value>(
+                                                Request::ClearHistory,
+                                                window,
+                                                cx,
+                                                |this, _, window, cx| {
+                                                    this.navigate(Page::History, cx);
+                                                    this.flash("历史已清空", window, cx);
+                                                },
+                                            );
+                                        })),
+                                ),
+                        ),
+                ),
+        )
+        .into_any_element()
     }
 
     fn section(&self, title: &'static str, p: Palette) -> Div {
@@ -1237,6 +1291,7 @@ impl Render for Wikit {
             Page::Search => self.search_content(window, cx),
             Page::Favorites => self.collection(true, cx),
             Page::History => self.collection(false, cx),
+            Page::ClearHistory => self.clear_history(cx),
             Page::Notes => self.notes_page(cx),
             Page::Library => self.library(cx),
             Page::Preview => self.preview_page(cx),

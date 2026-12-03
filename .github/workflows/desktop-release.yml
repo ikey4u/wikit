@@ -60,6 +60,10 @@ jobs:
         run: |
           python -m pip install --quiet Pillow
           python scripts/verify-windows-desktop.py dist windows-window.png
+      - name: Capture the visible dictionary window on macOS
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: python scripts/verify-macos-desktop.py dist/wikit-*-macos-arm64.zip macos-window.png
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.name }}
@@ -72,4 +76,5 @@ jobs:
           path: |
             lookup.png
             windows-window.png
+            macos-window.png
           if-no-files-found: error

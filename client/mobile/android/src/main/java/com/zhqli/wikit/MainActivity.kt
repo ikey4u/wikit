@@ -407,9 +407,11 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
             val rows = model.snapshot.rows(model.page.lowercase())
             var confirm by remember { mutableStateOf(false) }
             if (model.page == "History" && rows.isNotEmpty()) TextButton({ confirm = true }, enabled = ready) { Text("清空历史") }
-            if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清空历史记录？") },
-                confirmButton = { TextButton({ confirm = false; model.mutate("clearHistory") }) { Text("Clear") } },
-                dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
+            if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+                title = { Text("清空这台设备的浏览记录？") },
+                text = { Text("将移除当前设备的 ${rows.size} 条浏览记录。保留已收藏的词条和笔记。") },
+                confirmButton = { TextButton({ confirm = false; model.mutate("clearHistory") }) { Text("确认清空") } },
+                dismissButton = { TextButton({ confirm = false }) { Text("保留记录") } })
             if (rows.isEmpty()) Text("No " + model.page.lowercase() + " yet")
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 rows.forEach { row -> TextButton({ model.search(row.getString("dictionary"), row.getString("word")) }, enabled = ready) { Text(row.getString("word")) } }

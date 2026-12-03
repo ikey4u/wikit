@@ -149,6 +149,16 @@ final class PronunciationTests: XCTestCase {
     XCTAssertTrue(app.webViews.firstMatch.staticTexts["Online greeting from Voices."].waitForExistence(timeout: 30))
     app.buttons["Favorite"].tap()
     XCTAssertTrue(app.buttons["Unfavorite"].waitForExistence(timeout: 10))
+    let history = isPad ? app.buttons["历史"].firstMatch : app.tabBars.buttons["历史"]
+    history.tap()
+    let clearHistory = app.buttons["清空历史"]
+    XCTAssertTrue(clearHistory.waitForExistence(timeout: 10))
+    clearHistory.tap()
+    let keepHistory = app.buttons["保留记录"]
+    XCTAssertTrue(keepHistory.waitForExistence(timeout: 10))
+    saveScreenshot("\(device)-clear-history")
+    keepHistory.tap()
+    XCTAssertTrue(clearHistory.isHittable)
     if isPad {
       for page in ["收藏", "历史", "笔记", "词库", "设置"] {
         app.buttons[page].firstMatch.tap()
@@ -164,9 +174,17 @@ final class PronunciationTests: XCTestCase {
       app.buttons["更多工具"].tap()
       app.buttons["设置"].tap()
     }
-    let preferences = app.buttons["字号、行间距与词典样式"]
+    let preferences = app.buttons["settings-reading"]
     XCTAssertTrue(preferences.waitForExistence(timeout: 10))
     saveScreenshot("\(device)-settings")
+    app.buttons["settings-appearance"].tap()
+    XCTAssertTrue(app.buttons["预览夜间词条"].waitForExistence(timeout: 10))
+    saveScreenshot("\(device)-appearance")
+    app.buttons["返回设置"].tap()
+    app.buttons["settings-about"].tap()
+    XCTAssertTrue(app.staticTexts["MIT"].waitForExistence(timeout: 10))
+    saveScreenshot("\(device)-about")
+    app.buttons["返回设置"].tap()
     preferences.tap()
     let reading = app.descendants(matching: .any)["reading-font-size"].firstMatch
     XCTAssertTrue(reading.waitForExistence(timeout: 10))

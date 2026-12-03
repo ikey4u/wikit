@@ -14,6 +14,8 @@ enum Page: String, CaseIterable {
   case addSource = "添加词典"
   case preview = "预览"
   case settings = "设置"
+  case appearance = "外观"
+  case about = "关于与版本"
 }
 
 @MainActor

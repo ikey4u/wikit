@@ -170,22 +170,6 @@ pub fn heading(
         )
 }
 
-pub fn keycap(label: impl Into<SharedString>, p: Palette) -> Div {
-    div()
-        .h(px(22.))
-        .px(px(6.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(5.))
-        .border_1()
-        .border_color(p.line)
-        .bg(p.paper)
-        .text_size(px(10.))
-        .text_color(p.faint)
-        .child(label.into())
-}
-
 pub fn panel(p: Palette) -> Div {
     div()
         .bg(p.paper)

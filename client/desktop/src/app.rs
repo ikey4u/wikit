@@ -35,6 +35,7 @@ enum Page {
     Search,
     Favorites,
     History,
+    ClearHistory,
     Notes,
     Library,
     Preview,
@@ -53,7 +54,7 @@ impl Page {
         match self {
             Self::Search => "查词",
             Self::Favorites => "收藏",
-            Self::History => "历史",
+            Self::History | Self::ClearHistory => "历史",
             Self::Notes => "笔记",
             Self::Library => "词库",
             Self::Preview => "预览",
