@@ -72,6 +72,7 @@ def capture_reading_routes(output, logical_size, top_inset, click, screenshot, w
     import functools
     import http.server
     import shutil
+    import socketserver
     import threading
     from urllib.parse import parse_qs, urlsplit
 
@@ -157,6 +158,24 @@ def capture_reading_routes(output, logical_size, top_inset, click, screenshot, w
     if tap(settings) and tap(preview) and submit(address, preview_file, refresh):
         snap("preview", 1.4)
 
+    if tap(library) and tap((width - 66, 205 + margin)) and tap((width - 59, 347 + margin)):
+        snap("remove-source")
+        key("escape")
+    if (tap((60, 200 + margin)) and tap((408, 174 + margin)) and tap(settings)
+            and tap((width - 66, 174 + margin)) and tap((302, 238 + margin))):
+        snap("night", 1.4)
+        tap(settings)
+        tap((width - 66, 174 + margin))
+        tap((339, 191 + margin))
+
+    class LoopbackServer(http.server.ThreadingHTTPServer):
+        def server_bind(self):
+            # The endpoint has a fixed loopback address. Avoid the default
+            # reverse DNS lookup, which can trigger macOS local network consent.
+            socketserver.TCPServer.server_bind(self)
+            self.server_name = "localhost"
+            self.server_port = self.server_address[1]
+
     class Downloads(http.server.SimpleHTTPRequestHandler):
         def do_GET(self):
             if self.path == "/Review.wikit":
@@ -165,7 +184,7 @@ def capture_reading_routes(output, logical_size, top_inset, click, screenshot, w
 
     shutil.copyfile(fixture, work / "Review.wikit")
     handler = functools.partial(Downloads, directory=work)
-    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+    with LoopbackServer(("127.0.0.1", 0), handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}"
         try:
@@ -199,7 +218,7 @@ def capture_reading_routes(output, logical_size, top_inset, click, screenshot, w
             self.end_headers()
             self.wfile.write(data)
 
-    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), OnlineDictionary) as server:
+    with LoopbackServer(("127.0.0.1", 0), OnlineDictionary) as server:
         server.fail_lookup = False
         threading.Thread(target=server.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{server.server_port}"
@@ -219,12 +238,6 @@ def capture_reading_routes(output, logical_size, top_inset, click, screenshot, w
                     server.fail_lookup = True
                     if submit(query, "hello"):
                         snap("lookup-error", 1.0)
-            if tap(library) and tap((width - 66, 205 + margin)) and tap((width - 59, 347 + margin)):
-                snap("remove-source")
-                key("escape")
         finally:
             server.shutdown()
-    if (tap((60, 200 + margin)) and tap((408, 174 + margin)) and tap(settings)
-            and tap((width - 66, 174 + margin)) and tap((302, 238 + margin))):
-        snap("night", 1.4)
     return captures

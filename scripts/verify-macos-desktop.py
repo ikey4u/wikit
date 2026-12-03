@@ -104,7 +104,8 @@ def capture_pages(locator, pid, window, entry, output, work, fixture):
         if active_region() != region:
             return None
         path.unlink(missing_ok=True)
-        for mode, target in [("-R", region), ("-l", window)]:
+        methods = [("-l", window)] if fixture is None else [("-R", region), ("-l", window)]
+        for mode, target in methods:
             result = subprocess.run(["screencapture", "-o", "-x", mode, target, path], timeout=15)
             if result.returncode == 0 and path.is_file():
                 with Image.open(path) as image:
@@ -182,6 +183,7 @@ def capture(archive: Path, screenshot: Path, review: Path | None = None) -> None
         state.mkdir()
         if review is not None:
             seed_notes(state)
+            capture_empty(locator, binary, review, root)
         with subprocess.Popen([binary, "--data-dir", state, "--dictionary", fixture,
                                "--word", "hello"]) as app:
             try:
@@ -208,9 +210,6 @@ def capture(archive: Path, screenshot: Path, review: Path | None = None) -> None
                                         screenshot.write_bytes(capture_path.read_bytes())
                                         if review is not None:
                                             capture_pages(locator, app.pid, window, capture, review, root, fixture)
-                                            app.terminate()
-                                            app.wait(timeout=10)
-                                            capture_empty(locator, binary, review, root)
                                         return
                                 # Keep the last actual window capture for diagnosis.
                                 if kind == "-l":
