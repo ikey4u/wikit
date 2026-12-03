@@ -11,6 +11,7 @@ enum FolioColors {
   static let accent = adaptive(0x345741, 0xafc9a7)
   static let button = adaptive(0x31563e, 0xbdd6b6)
   static let buttonInk = adaptive(0xfffefb, 0x17251d)
+  static let warning = adaptive(0xa54731, 0xf0a48b)
   static let line = adaptive(0xd8dacf, 0x414b41)
   static let selection = adaptive(0xdee5d6, 0x334234)
   static let onlineSpine = adaptive(0xa87948, 0xd0a272)
@@ -24,5 +25,21 @@ enum FolioColors {
                      green: CGFloat((rgb >> 8) & 255) / 255,
                      blue: CGFloat(rgb & 255) / 255, alpha: 1)
     })
+  }
+}
+
+struct FolioPrimaryButtonStyle: ButtonStyle {
+  @Environment(\.isEnabled) private var isEnabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(.subheadline.weight(.medium))
+      .foregroundStyle(isEnabled ? FolioColors.buttonInk : FolioColors.dim)
+      .padding(.horizontal, 12)
+      .frame(minHeight: 38)
+      .background(
+        isEnabled ? FolioColors.button.opacity(configuration.isPressed ? 0.8 : 1) : FolioColors.tint,
+        in: RoundedRectangle(cornerRadius: 6)
+      )
   }
 }

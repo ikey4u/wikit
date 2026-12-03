@@ -28,7 +28,7 @@ struct FolioReadingPages: View {
       HStack {
         heading("笔记")
         Button { reader.editNote() } label: { Label("新建", systemImage: "plus") }
-          .buttonStyle(.borderedProminent)
+          .buttonStyle(FolioPrimaryButtonStyle())
           .accessibilityIdentifier("create-word-note")
       }
       if reader.catalog.wordNotes.isEmpty && reader.catalog.notes.isEmpty {
@@ -117,7 +117,7 @@ struct FolioReadingPages: View {
           noteFocus = nil
           reader.saveWordNote()
         }
-          .buttonStyle(.borderedProminent)
+          .buttonStyle(FolioPrimaryButtonStyle())
           .disabled(reader.noteTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || reader.noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
@@ -136,7 +136,7 @@ struct FolioReadingPages: View {
         Spacer()
         Button("保存笔记") {
           reader.run { try await reader.mutate("saveNotes", ["notes": reader.notes]) }
-        }.buttonStyle(.borderedProminent)
+        }.buttonStyle(FolioPrimaryButtonStyle())
       }
     }
   }
@@ -169,7 +169,7 @@ struct FolioReadingPages: View {
           Spacer()
           Button("取消") { reader.page = .settings }
           Button("保存阅读偏好") { reader.saveReadingPreferences() }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(FolioPrimaryButtonStyle())
         }
       }.padding(.vertical, 10)
     }

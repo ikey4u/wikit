@@ -251,7 +251,7 @@ struct ReaderView: View {
             .accessibilityIdentifier("preview-word")
             .onSubmit { if !reader.selected.isEmpty { reader.run { try await reader.previewWord(previewWord, diagnostics: false) } } }
           Button("刷新") { reader.run { try await reader.previewWord(previewWord, diagnostics: false) } }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(FolioPrimaryButtonStyle())
             .accessibilityIdentifier("preview-refresh")
             .disabled(reader.selected.isEmpty || previewWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
@@ -571,7 +571,7 @@ struct ReaderView: View {
           HStack {
             pageHeading(details.name)
             Button("查词") { reader.choose(details.id) }
-              .buttonStyle(.borderedProminent)
+              .buttonStyle(FolioPrimaryButtonStyle())
               .accessibilityIdentifier("dictionary-detail-lookup")
           }
           metadataRow("来源", details.server == nil ? "本机文件" : "在线服务器")
@@ -644,7 +644,7 @@ struct ReaderView: View {
           Label(file.lastPathComponent, systemImage: "doc")
         }
         Button("开始导入") { startFileImport() }
-          .buttonStyle(.borderedProminent)
+          .buttonStyle(FolioPrimaryButtonStyle())
           .disabled(importFiles.isEmpty || reader.busy)
       } else {
         TextField(online ? "Wikit 服务地址" : "词典文件地址", text: $source)
@@ -657,7 +657,7 @@ struct ReaderView: View {
           addSource(online ? "addSource" : "import")
         }
         .accessibilityIdentifier(online ? "connect-dictionary" : "download-dictionary")
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(FolioPrimaryButtonStyle())
         .disabled(reader.busy || source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
       Button("取消") { reader.page = sourceReturn }.foregroundStyle(FolioColors.dim)
@@ -744,14 +744,14 @@ struct ReaderView: View {
         HStack {
           if let book = reader.importedBook {
             Button("查看词典") { reader.showDictionary(book.id) }
-            Button("开始查词") { reader.choose(book.id) }.buttonStyle(.borderedProminent)
+            Button("开始查词") { reader.choose(book.id) }.buttonStyle(FolioPrimaryButtonStyle())
           }
           Button("返回词库") { reader.page = .library }
         }
       } else {
         Text("无法导入词典").font(.headline)
         if !reader.message.isEmpty { Text(reader.message).foregroundStyle(FolioColors.dim) }
-        Button("重新导入", action: reader.retryImport).buttonStyle(.borderedProminent)
+        Button("重新导入", action: reader.retryImport).buttonStyle(FolioPrimaryButtonStyle())
         Button("返回词库") { reader.page = .library }
       }
     }
@@ -940,8 +940,11 @@ struct ReaderView: View {
               try await reader.mutate("clearHistory")
               reader.page = .history
             }
-          }.buttonStyle(.borderedProminent)
-            .disabled(reader.catalog.history.isEmpty)
+          }
+          .buttonStyle(.bordered)
+          .tint(FolioColors.warning)
+          .foregroundStyle(FolioColors.warning)
+          .disabled(reader.catalog.history.isEmpty)
         }
       }
       .padding(16)
