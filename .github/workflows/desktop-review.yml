@@ -13,12 +13,19 @@ on:
         description: Run ID of the desktop packaging job
         required: true
         type: string
+      macos_runner:
+        description: macOS version for the native capture host
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-26
 permissions:
   actions: read
   contents: read
 jobs:
   review:
-    runs-on: ${{ inputs.platform == 'windows-x64' && 'windows-2025' || 'macos-15' }}
+    runs-on: ${{ inputs.platform == 'windows-x64' && 'windows-2025' || inputs.macos_runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
