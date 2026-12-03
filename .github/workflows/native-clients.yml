@@ -63,6 +63,9 @@ jobs:
             scripts/wikit.sh test android -PwikitAbi=x86_64 -Pandroid.testInstrumentationRunnerArguments.wikitAudioServer=http://127.0.0.1:10928
   ios:
     runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -71,4 +74,24 @@ jobs:
       - run: rustup default 1.99.1
       - run: brew install xcodegen
       - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-      - run: scripts/wikit.sh test ios
+      - name: Prepare iPad A16 simulator
+        run: |
+          udid=$(xcrun simctl create "Wikit iPad" 'com.apple.CoreSimulator.SimDeviceType.iPad-A16' 'com.apple.CoreSimulator.SimRuntime.iOS-26-2')
+          echo "IOS_SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$udid" -b
+      - name: Test lookup and pronunciation on iPad
+        run: scripts/wikit.sh test ios -resultBundlePath "$RUNNER_TEMP/Wikit-iPad.xcresult"
+      - name: Collect iPad crash reports
+        if: failure()
+        run: |
+          xcrun simctl io "$IOS_SIMULATOR_UDID" screenshot "$RUNNER_TEMP/Wikit-iPad.png" || true
+          mkdir -p "$RUNNER_TEMP/Wikit-crashes"
+          find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -iname 'Wikit*.ips' -exec cp {} "$RUNNER_TEMP/Wikit-crashes/" \;
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-ipad-test
+          path: |
+            ${{ runner.temp }}/Wikit-iPad.xcresult
+            ${{ runner.temp }}/Wikit-iPad.png
+            ${{ runner.temp }}/Wikit-crashes/
