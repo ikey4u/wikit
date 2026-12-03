@@ -98,26 +98,27 @@ def capture_reading_routes(output, logical_size, top_inset, click, screenshot, w
             frame.save(output / f"{name}.png")
             captures.add(name)
 
-    def submit(point, text):
-        if not tap(point) or not key("select-all") or not write(str(text)) or not key("return"):
+    def submit(point, text, button=None):
+        if not tap(point) or not key("select-all") or not write(str(text)):
             return False
-        return True
+        time.sleep(0.4)
+        return tap(button) if button else key("return")
 
     # Press Escape from the dictionary input to reach its normal home state.
     if tap(search) and tap(query) and key("escape"):
         snap("home")
     if tap(search) and submit(query, "hell"):
         snap("results")
+        if tap((313, 229 + margin)):
+            time.sleep(1)
+            frame = screenshot()
+            if frame is not None and contains_artwork(frame):
+                if tap((width - 265, 88 + margin)):
+                    snap("picker")
+                if tap((60, 200 + margin)) and tap(search) and tap((width - 32, 79 + margin)) and tap((60, 200 + margin)):
+                    snap("favorites")
     if tap(search) and submit(query, "zzqx"):
         snap("no-results")
-    if tap(search) and submit(query, "hello"):
-        time.sleep(1)
-        if tap((width - 32, 79 + margin)) and tap((60, 200 + margin)):
-            snap("favorites")
-        if tap((408, 174 + margin)):
-            time.sleep(1)
-            if tap((width - 265, 88 + margin)):
-                snap("picker")
     # Navigate to a fresh preview before trying the missing path, so any
     # initial error won't be obscured by an already loaded website surface.
     preview_file = work / "review.html"
@@ -127,9 +128,11 @@ def capture_reading_routes(output, logical_size, top_inset, click, screenshot, w
         encoding="utf-8",
     )
     address = (488, 158 + margin)
-    if tap(preview) and submit(address, work / "missing.html"):
+    refresh = (width - 177, 158 + margin)
+    begin_download = (width - 62, 158 + margin)
+    if tap(preview) and submit(address, work / "missing.html", refresh):
         snap("preview-error")
-    if tap(settings) and tap(preview) and submit(address, preview_file):
+    if tap(settings) and tap(preview) and submit(address, preview_file, refresh):
         snap("preview", 1.4)
 
     class Downloads(http.server.SimpleHTTPRequestHandler):
@@ -144,13 +147,14 @@ def capture_reading_routes(output, logical_size, top_inset, click, screenshot, w
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}"
         try:
-            if all(tap(point) for point in (library, add, download)) and submit(address, url + "/missing.wikit"):
+            if all(tap(point) for point in (library, add, download)) and submit(address, url + "/missing.wikit", begin_download):
                 snap("import-error")
-            if all(tap(point) for point in (library, add, download)) and submit(address, url + "/Review.wikit"):
+            if all(tap(point) for point in (library, add, download)) and submit(address, url + "/Review.wikit", begin_download):
                 snap("import-progress", 0.3)
                 snap("import-success", 2.5)
         finally:
             server.shutdown()
-    if tap(settings) and tap((width - 66, 174 + margin)) and tap((302, 238 + margin)):
+    if (tap((60, 200 + margin)) and tap((408, 174 + margin)) and tap(settings)
+            and tap((width - 66, 174 + margin)) and tap((302, 238 + margin))):
         snap("night", 1.4)
     return captures
