@@ -30,18 +30,21 @@ final class LookupTests: XCTestCase {
     let web = coordinator.viewer.webView
     web.loadHTMLString(document.html, baseURL: URL(string: document.baseUrl))
     let rendered = expectation(description: "Zebkit viewer renders the word")
-    Task { @MainActor in
-      for _ in 0..<100 {
+    // The hosted simulator can take over 20 seconds to start WebKit processes.
+    let renderCheck = Task { @MainActor in
+      let deadline = ProcessInfo.processInfo.systemUptime + 50
+      while !Task.isCancelled && ProcessInfo.processInfo.systemUptime < deadline {
         if let body = try? await web.evaluateJavaScript("document.body.innerText") as? String,
           body.contains("cat is an animal")
         {
           rendered.fulfill()
           return
         }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await Task.sleep(nanoseconds: 100_000_000)
       }
     }
-    await fulfillment(of: [rendered], timeout: 10)
+    defer { renderCheck.cancel() }
+    await fulfillment(of: [rendered], timeout: 60)
     withExtendedLifetime(coordinator) {}
     XCTAssertEqual(try service.request("snapshot", as: Catalog.self).selected, books[1])
   }
