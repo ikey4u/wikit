@@ -99,10 +99,31 @@ def capture_reading_routes(output, logical_size, top_inset, click, screenshot, w
             frame.save(output / f"{name}.png")
             captures.add(name)
 
+    def search_button():
+        image = screenshot()
+        if image is None or width < 980:
+            return None
+        scale = image.width / width
+        row = round((68 + margin) * scale)
+        start = None
+        # The search button moves when history and favorite controls appear.
+        for x in range(round(475 * scale), min(round(790 * scale), image.width)):
+            red, green, blue = image.getpixel((x, row))[:3]
+            if green > red + 9 and green > blue + 4 and green < 140:
+                if start is None:
+                    start = x
+            elif start is not None:
+                if x - start >= 25 * scale:
+                    return (round((start + x) / (2 * scale)), 79 + margin)
+                start = None
+        return None
+
     def submit(point, text, button=None):
         if not tap(point) or not key("select-all") or not write(str(text)):
             return False
         time.sleep(0.4)
+        if point == query:
+            button = search_button()
         return tap(button) if button else key("return")
 
     # Press Escape from the dictionary input to reach its normal home state.

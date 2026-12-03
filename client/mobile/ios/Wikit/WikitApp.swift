@@ -52,7 +52,7 @@ struct ReaderView: View {
   @Environment(\.horizontalSizeClass) private var sizeClass
   @State private var libraryPage = Page.library
   private let libraryDestinations: [Page] = [
-    .library, .dictionary, .addSource, .notes, .noteDetail, .noteEditor, .legacyNotes, .preview, .settings,
+    .library, .dictionary, .addSource, .notes, .noteDetail, .noteEditor, .legacyNotes, .preview, .more, .settings,
     .readingPreferences, .appearance, .about, .importFile, .download, .connect, .importProgress, .importSuccess, .importError
   ]
 
@@ -170,6 +170,7 @@ struct ReaderView: View {
         settings
       case .appearance: appearance
       case .about: about
+      case .more: moreTools
       case .preview:
         TextField("HTML file or folder", text: $previewPath).textFieldStyle(.roundedBorder)
         Button("刷新预览") { reader.run { try await reader.openPreview(previewPath) } }
@@ -698,6 +699,40 @@ struct ReaderView: View {
         settingsRow("关于 Wikit", "版本、协议与项目说明") { reader.page = .about }
           .accessibilityIdentifier("settings-about")
       }
+    }
+  }
+
+  private var moreTools: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 0) {
+        pageHeading("笔记与设置入口").padding(.bottom, 25)
+        toolRow("阅读笔记", "记录例句与自己的理解", .notes)
+        toolRow("外观与阅读", "主题、文字大小、行距", .settings)
+        toolRow("关于 Wikit", "版本与本地优先理念", .about)
+        toolRow("开发预览", "查看词条渲染与资源错误", .preview)
+      }
+      .padding(.top, 14)
+      .padding(.horizontal, 14)
+    }
+  }
+
+  private func toolRow(_ title: String, _ description: String, _ destination: Page) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Button { reader.page = destination } label: {
+        HStack {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline.weight(.semibold))
+            Text(description).font(.caption).foregroundStyle(FolioColors.dim)
+          }
+          Spacer()
+          Label("打开", systemImage: "arrow.right").font(.caption)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(FolioColors.paper, in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(FolioColors.line))
+        }
+        .padding(.vertical, 13).contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityLabel(title)
+      Divider()
     }
   }
 

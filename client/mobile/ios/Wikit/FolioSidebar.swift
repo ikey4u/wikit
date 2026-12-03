@@ -70,8 +70,20 @@ struct FolioSidebar: View {
         }
       }
       Rectangle().fill(FolioColors.line).frame(height: 1)
-      navigationRow(.settings, symbol: "slider.horizontal.3")
-        .padding(.top, 8)
+      HStack(spacing: 2) {
+        navigationRow(.settings, symbol: "slider.horizontal.3")
+        Button { navigate(.more) } label: {
+          Image(systemName: "square.grid.2x2")
+            .font(.system(size: 16))
+            .frame(width: 40, height: 40)
+            .background(page == .more ? FolioColors.selection : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Page.more.rawValue)
+        .accessibilityIdentifier("sidebar-more")
+      }
+      .padding(.top, 8)
     }
     .padding(.horizontal, 11)
     .padding(.bottom, 10)
@@ -85,7 +97,7 @@ struct FolioSidebar: View {
   private func navigationRow(_ destination: Page, symbol: String) -> some View {
     let active = destination == page
       || (destination == .library && [.dictionary, .addSource, .importFile, .download, .connect, .importProgress, .importSuccess,
-        .importError, .preview].contains(page))
+        .importError, .preview, .more].contains(page))
       || (destination == .notes && [.noteDetail, .noteEditor, .legacyNotes].contains(page))
       || (destination == .settings && [.readingPreferences, .appearance, .about].contains(page))
     return Button { navigate(destination) } label: {

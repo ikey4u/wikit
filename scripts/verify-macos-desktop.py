@@ -52,6 +52,7 @@ if CommandLine.arguments.count == 3 {
         else { exit(4) }
         event.flags = flags
         event.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.025)
     }
     exit(0)
 }
@@ -118,9 +119,19 @@ def capture_pages(locator, pid, window, entry, output, work, fixture):
 
     def write(value):
         subprocess.run(["pbcopy"], input=value, text=True, check=True, timeout=5)
+        time.sleep(0.15)
         return key("paste")
 
     try:
+        if fixture is None:
+            output.mkdir(parents=True, exist_ok=True)
+            entry.save(output / "welcome.png")
+            if click(60, 320):
+                time.sleep(0.8)
+                library = screenshot()
+                if library is not None and library.tobytes() != entry.convert("RGB").tobytes():
+                    library.save(output / "library-empty.png")
+            return
         captured = capture_routes(output, entry, (width, height), 40, click, screenshot)
         if captured:
             captured.update(capture_reading_routes(output, (width, height), 40, click, screenshot,
@@ -130,6 +141,31 @@ def capture_pages(locator, pid, window, entry, output, work, fixture):
             raise RuntimeError("The Wikit fixture did not navigate to the dictionary library or settings")
     finally:
         path.unlink(missing_ok=True)
+
+
+def capture_empty(locator, binary, output, work):
+    state = work / "empty"
+    state.mkdir()
+    path = work / "welcome.png"
+    with subprocess.Popen([binary, "--data-dir", state]) as app:
+        try:
+            for _ in range(35):
+                query = subprocess.run([locator, str(app.pid)], text=True, capture_output=True, timeout=5)
+                window, _, region = query.stdout.strip().partition(" ")
+                if app.poll() is not None or query.returncode == 3:
+                    break
+                if window.isdecimal() and region and region != "-" and (state / "client.json").is_file():
+                    time.sleep(0.8)
+                    result = subprocess.run(["screencapture", "-o", "-x", "-l", window, path], timeout=15)
+                    if result.returncode == 0 and path.is_file():
+                        with Image.open(path) as image:
+                            capture_pages(locator, app.pid, window, image, output, work, None)
+                        return
+                time.sleep(1)
+            print("Could not capture the empty Wikit library on macOS", flush=True)
+        finally:
+            if app.poll() is None:
+                app.terminate()
 
 
 def capture(archive: Path, screenshot: Path, review: Path | None = None) -> None:
@@ -172,6 +208,9 @@ def capture(archive: Path, screenshot: Path, review: Path | None = None) -> None
                                         screenshot.write_bytes(capture_path.read_bytes())
                                         if review is not None:
                                             capture_pages(locator, app.pid, window, capture, review, root, fixture)
+                                            app.terminate()
+                                            app.wait(timeout=10)
+                                            capture_empty(locator, binary, review, root)
                                         return
                                 # Keep the last actual window capture for diagnosis.
                                 if kind == "-l":

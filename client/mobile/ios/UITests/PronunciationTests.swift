@@ -238,5 +238,15 @@ final class PronunciationTests: XCTestCase {
     saveScreenshot("\(device)-reading-preferences")
     app.buttons["保存阅读偏好"].tap()
     XCTAssertTrue(app.staticTexts["设置总览"].waitForExistence(timeout: 10))
+    if isPad {
+      let tools = app.buttons["sidebar-more"]
+      XCTAssertTrue(tools.isHittable)
+      tools.tap()
+      XCTAssertTrue(app.staticTexts["笔记与设置入口"].waitForExistence(timeout: 10))
+      XCTAssertTrue(app.staticTexts["sidebar-dictionaries"].isHittable)
+      saveScreenshot("iPad-more")
+      app.buttons["开发预览"].tap()
+      XCTAssertTrue(app.textFields["HTML file or folder"].waitForExistence(timeout: 10))
+    }
   }
 }

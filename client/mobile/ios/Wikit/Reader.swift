@@ -20,6 +20,7 @@ enum Page: String, CaseIterable {
   case importSuccess = "导入完成"
   case importError = "导入失败"
   case preview = "预览"
+  case more = "更多工具"
   case settings = "设置"
   case appearance = "外观"
   case about = "关于与版本"
