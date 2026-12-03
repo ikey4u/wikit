@@ -11345,24 +11345,24 @@ dependencies = [
 
 [[package]]
 name = "zebkit"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "917318bf3571abe8a1a56ea0c0757a5b72a20e69f7e4e29df9989b9fc4e0515d"
+checksum = "9e74972e3997aabba3272dd4d4a8e12e7f98ed227650444cb30793d14d3fd2ac"
 dependencies = [
  "zebkit-rs",
 ]
 
 [[package]]
 name = "zebkit-build"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "79a8f30700231f7a36245fc9f49385f1fab5a6ecd836dc95bab5c33f1ede0a5e"
+checksum = "56b3426b4a84773f9cac3c42a505d28de932eb49ac20bf4e1eb6f8236364f40a"
 
 [[package]]
 name = "zebkit-rs"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae9b600e1df9c1ba86701b01080629f7ffef22a71133ad9f9e4c17706013d4f9"
+checksum = "fcafee09964aecf7451d862caf42873586d3b11d35bef296d2fe9b5199827f3f"
 
 [[package]]
 name = "zed-font-kit"

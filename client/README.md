@@ -1,6 +1,6 @@
 # Wikit clients
 
-The desktop application uses GPUI Kit 0.9.1 and zebkit 0.7.0. Android uses Kotlin and Jetpack Compose, and iOS uses SwiftUI. Dictionary HTML and previews use the official zebkit 0.7.1 Viewer on each phone platform. The mobile SDK wraps Android System WebView and WKWebView. The desktop embeds zebkit's Chromium engine.
+The desktop application uses GPUI Kit 0.9.1 and zebkit 0.7.1. Android uses Kotlin and Jetpack Compose, and iOS uses SwiftUI. Dictionary HTML and previews use the official zebkit 0.7.1 Viewer on each phone platform. The mobile SDK wraps Android System WebView and WKWebView. The desktop embeds zebkit's Chromium engine.
 
 Both interfaces call the same client service for dictionary loading, lookup,
 import, history, favorites, notes, settings and HTML previews. Desktop uses typed
