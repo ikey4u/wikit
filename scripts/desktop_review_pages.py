@@ -154,6 +154,51 @@ def capture_reading_routes(output, logical_size, top_inset, click, screenshot, w
                 snap("import-success", 2.5)
         finally:
             server.shutdown()
+    class OnlineDictionary(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = self.path.split("?", 1)[0]
+            if path == "/wikit/list":
+                body = json.dumps([{"name": "Review online dictionary", "id": "review"}])
+            elif path == "/wikit/query":
+                if self.server.fail_lookup:
+                    self.send_error(503, "Review service unavailable")
+                    return
+                body = json.dumps([["hello", '<p>Online dictionary fixture.</p>'
+                                    '<p><a href="sound://missing.wav">Play pronunciation</a></p>']])
+            elif path in ("/wikit/style", "/wikit/script", "/wikit/base"):
+                body = ""
+            else:
+                self.send_error(404)
+                return
+            data = body.encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), OnlineDictionary) as server:
+        server.fail_lookup = False
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        connect = (width - 66, 312 + margin)
+        try:
+            if all(tap(point) for point in (library, add, connect)) and submit(address, base + "/missing", begin_download):
+                snap("connection-error")
+            if all(tap(point) for point in (library, add, connect)) and submit(address, base, begin_download):
+                time.sleep(1)
+                # The downloaded local fixture is the second row; the new server book is third.
+                if tap((60, 496 + margin)) and submit(query, "hello"):
+                    snap("online", 1.0)
+                    if tap((313, 285 + margin)):
+                        snap("audio-error", 1.0)
+                    server.fail_lookup = True
+                    if submit(query, "hello"):
+                        snap("lookup-error", 1.0)
+        finally:
+            server.shutdown()
+    if tap(library) and tap((width - 66, 205 + margin)) and tap((width - 59, 347 + margin)):
+        snap("remove-source")
+        key("escape")
     if (tap((60, 200 + margin)) and tap((408, 174 + margin)) and tap(settings)
             and tap((width - 66, 174 + margin)) and tap((302, 238 + margin))):
         snap("night", 1.4)

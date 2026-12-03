@@ -95,7 +95,9 @@ fn run() -> Result<(), String> {
                 window.set_window_title("Wikit");
                 window.on_window_should_close(cx, |_, cx| {
                     cx.quit();
-                    true
+                    // Let GPUI stop its Win32 loop before destroying the parent
+                    // window of a live Chromium view.
+                    !cfg!(target_os = "windows")
                 });
                 let view = cx.new(|cx| {
                     app::Wikit::new(directory, dictionary, word, smoke.clone(), window, cx)
@@ -136,7 +138,9 @@ fn run() -> Result<(), String> {
     // On Win32, closing Chromium windows dispatches native messages. Let GPUI
     // finish its borrowed shutdown callback before those messages can re-enter it.
     #[cfg(target_os = "windows")]
-    zebkit::shutdown();
+    if !zebkit::shutdown() {
+        return Err("Cannot shut down zebkit".into());
+    }
     Ok(())
 }
 

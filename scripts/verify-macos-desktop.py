@@ -35,7 +35,7 @@ if CommandLine.arguments.count == 4 {
         guard let event = CGEvent(mouseEventSource: nil, mouseType: type,
                                   mouseCursorPosition: position, mouseButton: .left)
         else { exit(4) }
-        event.postToPid(pid)
+        event.post(tap: .cghidEventTap)
     }
     exit(0)
 }
@@ -51,7 +51,7 @@ if CommandLine.arguments.count == 3 {
         guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
         else { exit(4) }
         event.flags = flags
-        event.postToPid(pid)
+        event.post(tap: .cghidEventTap)
     }
     exit(0)
 }
@@ -97,17 +97,18 @@ def capture_pages(locator, pid, window, entry, output, work, fixture):
         event = subprocess.run([locator, str(pid), str(left + x), str(top + y)], timeout=5)
         return event.returncode == 0
 
-    path = output / ".window.png"
+    path = work / "navigation.png"
 
     def screenshot():
         if active_region() != region:
             return None
         path.unlink(missing_ok=True)
-        subprocess.run(["screencapture", "-o", "-x", "-R", region, path], timeout=15)
-        if not path.is_file():
-            return None
-        with Image.open(path) as image:
-            return image.convert("RGB")
+        for mode, target in [("-R", region), ("-l", window)]:
+            result = subprocess.run(["screencapture", "-o", "-x", mode, target, path], timeout=15)
+            if result.returncode == 0 and path.is_file():
+                with Image.open(path) as image:
+                    return image.convert("RGB")
+        return None
 
     def key(name):
         if active_region() != region:

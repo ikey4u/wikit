@@ -33,7 +33,26 @@ def visible_window(user, process_id):
     return windows[0] if windows else None
 
 
-def capture_pages(user, handle, box, entry, output, work, fixture):
+def window_box(user, handle):
+    rect = wintypes.RECT()
+    user.GetWindowRect(handle, ctypes.byref(rect))
+    return (max(0, rect.left), max(0, rect.top),
+            min(rect.right, user.GetSystemMetrics(0)), min(rect.bottom, user.GetSystemMetrics(1)))
+
+
+def close_window(user, process, handle):
+    if not user.PostMessageW(handle, 0x0010, 0, 0):  # WM_CLOSE
+        raise ctypes.WinError()
+    try:
+        result = process.wait(timeout=30)
+    except subprocess.TimeoutExpired as error:
+        window_visible = bool(user.IsWindowVisible(handle))
+        raise RuntimeError(f"Wikit hung after WM_CLOSE (window visible: {window_visible})") from error
+    if result:
+        raise RuntimeError(f"Wikit exited with status {result} after WM_CLOSE")
+
+
+def capture_pages(user, handle, box, entry, output, work, fixture=None):
     user.SetForegroundWindow(handle)
     dpi = user.GetDpiForWindow(handle) or 96
     scale = dpi / 96
@@ -62,7 +81,7 @@ def capture_pages(user, handle, box, entry, output, work, fixture):
             user.keybd_event(modifier, 0, 2, 0)
 
     def key(name):
-        if user.GetAncestor(user.GetForegroundWindow(), 2) != handle:
+        if user.GetAncestor(user.GetForegroundWindow(), 3) != handle:  # GA_ROOTOWNER
             return False
         if name == "select-all":
             press(ord("A"), (0x11,))  # Ctrl
@@ -71,7 +90,7 @@ def capture_pages(user, handle, box, entry, output, work, fixture):
         return True
 
     def write(value):
-        if user.GetAncestor(user.GetForegroundWindow(), 2) != handle:
+        if user.GetAncestor(user.GetForegroundWindow(), 3) != handle:  # GA_ROOTOWNER
             return False
         for character in value:
             code = user.VkKeyScanW(character)
@@ -83,11 +102,47 @@ def capture_pages(user, handle, box, entry, output, work, fixture):
         return True
 
     width, height = (round(dimension / scale) for dimension in entry.size)
+    if fixture is None:
+        output.mkdir(parents=True, exist_ok=True)
+        entry.save(output / "welcome.png")
+        if click(60, 316):
+            time.sleep(0.7)
+            library = screenshot()
+            if library is not None and library.tobytes() != entry.tobytes():
+                library.save(output / "library-empty.png")
+        return set()
+
     captured = capture_routes(output, entry, (width, height), 36, click, screenshot)
     if captured:
         captured.update(capture_reading_routes(output, (width, height), 36, click, screenshot,
                                                write, key, work, fixture))
     return captured
+
+
+def review_empty(user, binary, work, output):
+    state = work / "empty"
+    state.mkdir()
+    process = subprocess.Popen([binary, "--data-dir", state])
+    try:
+        deadline = time.monotonic() + 45
+        while process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.5)
+            handle = visible_window(user, process.pid)
+            if not handle or not (state / "client.json").is_file():
+                continue
+            box = window_box(user, handle)
+            if box[2] <= box[0] or box[3] <= box[1]:
+                continue
+            time.sleep(0.7)
+            entry = ImageGrab.grab(bbox=box).convert("RGB")
+            capture_pages(user, handle, box, entry, output, work)
+            close_window(user, process, handle)
+            return
+        raise RuntimeError("Wikit did not start with a new library")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
 
 
 def verify(archive_dir, screenshot, review=None):
@@ -125,10 +180,7 @@ def verify(archive_dir, screenshot, review=None):
                 handle = visible_window(user, process.pid)
                 if not handle:
                     continue
-                rect = wintypes.RECT()
-                user.GetWindowRect(handle, ctypes.byref(rect))
-                box = (max(0, rect.left), max(0, rect.top), min(rect.right, user.GetSystemMetrics(0)),
-                       min(rect.bottom, user.GetSystemMetrics(1)))
+                box = window_box(user, handle)
                 if box[2] <= box[0] or box[3] <= box[1]:
                     continue
                 image = ImageGrab.grab(bbox=box).convert('RGB')
@@ -142,16 +194,15 @@ def verify(archive_dir, screenshot, review=None):
                     break
             if not visible:
                 raise RuntimeError('Dictionary artwork did not appear in the Wikit window')
-            if not user.PostMessageW(handle, 0x0010, 0, 0):  # WM_CLOSE
-                raise ctypes.WinError()
-            if process.wait(timeout=30) != 0:
-                raise RuntimeError('Closing the dictionary window returned an error')
+            close_window(user, process, handle)
             if navigated is False:
                 raise RuntimeError("The Wikit fixture did not navigate to the dictionary library or settings")
         finally:
             if process.poll() is None:
                 process.kill()
                 process.wait()
+        if review is not None:
+            review_empty(user, binary, work, review)
 
 
 if __name__ == '__main__':
