@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
@@ -18,9 +19,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
@@ -131,11 +136,13 @@ private fun LookupField(query: String, update: (String) -> Unit, clear: () -> Un
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { if (enabled) submit() }),
             decorationBox = { field -> Box {
-                if (query.isEmpty()) Text("输入要查的词", color = palette.onSurfaceVariant)
+                if (query.isEmpty()) Text("输入单词或词组", color = palette.onSurfaceVariant)
                 field()
             } })
-        if (query.isNotEmpty()) IconButton({ clear(); focus.requestFocus() }, Modifier.size(48.dp)) {
-            Text("×", fontSize = 22.sp, modifier = Modifier.semantics { contentDescription = "清除输入" })
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            if (query.isNotEmpty()) IconButton({ clear(); focus.requestFocus() }, Modifier.fillMaxSize()) {
+                Text("×", fontSize = 22.sp, modifier = Modifier.semantics { contentDescription = "清除输入" })
+            }
         }
         Button(onClick = submit, enabled = enabled, modifier = Modifier.width(62.dp).height(48.dp)
             .semantics { contentDescription = "Look up" }, shape = RoundedCornerShape(5.dp),
@@ -150,47 +157,69 @@ private fun LookupField(query: String, update: (String) -> Unit, clear: () -> Un
 
 private data class BookOption(val id: String, val name: String, val server: String?)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DictionaryMenu(books: List<BookOption>, selected: String, enabled: Boolean,
                            choose: (String) -> Unit, add: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val current = books.firstOrNull { it.id == selected }
-    Box {
-        TextButton(onClick = { expanded = true }, enabled = enabled,
-            contentPadding = PaddingValues(horizontal = 4.dp)) {
-            Icon(painterResource(R.drawable.ic_book), null, Modifier.size(19.dp))
-            Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f, fill = false)) {
-                Text(when {
-                    current == null -> "选择词典"
-                    current.server == null -> "选择词典 · 本地"
-                    else -> "选择词典 · 在线"
-                }, style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(current?.name ?: "选择…",
+    val palette = MaterialTheme.colorScheme
+    TextButton(onClick = { expanded = true }, enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 1.dp)) {
+        Icon(painterResource(R.drawable.ic_book), null, Modifier.size(16.dp))
+        Spacer(Modifier.width(8.dp))
+        Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("选择词典", style = MaterialTheme.typography.labelMedium, color = palette.onSurfaceVariant)
+            current?.let {
+                Text(it.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+                VerticalDivider(Modifier.height(16.dp), color = palette.outlineVariant)
+                Text(if (it.server == null) "本地" else "在线", style = MaterialTheme.typography.labelSmall)
             }
-            Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp))
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            for (online in listOf(false, true)) {
-                val group = books.filter { (it.server != null) == online }
-                if (group.isEmpty()) continue
-                Text(if (online) "在线词典" else "本地词典", Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                group.forEach { book ->
-                    DropdownMenuItem(text = {
-                        Column {
-                            Text(book.name)
-                            book.server?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        }
-                    }, trailingIcon = {
-                        if (selected == book.id) Icon(Icons.Default.Check, "Selected")
-                    }, onClick = { expanded = false; if (selected != book.id) choose(book.id) })
+        Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp))
+    }
+    if (expanded) {
+        ModalBottomSheet(onDismissRequest = { expanded = false }, containerColor = palette.surface,
+            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(start = 22.dp, end = 22.dp, bottom = 28.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("选择词典", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    IconButton({ expanded = false }) {
+                        Text("×", fontSize = 24.sp, modifier = Modifier.semantics { contentDescription = "关闭" })
+                    }
+                }
+                for (online in listOf(false, true)) {
+                    val group = books.filter { (it.server != null) == online }
+                    if (group.isEmpty()) continue
+                    Text(if (online) "在线词典" else "本地词典", Modifier.padding(top = 16.dp, bottom = 4.dp),
+                        style = MaterialTheme.typography.labelMedium, color = palette.primary)
+                    group.forEach { book ->
+                        DropdownMenuItem(
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp),
+                            leadingIcon = { Icon(painterResource(if (online) R.drawable.ic_globe else R.drawable.ic_drive), null,
+                                Modifier.size(18.dp), tint = palette.primary) },
+                            text = {
+                                Column {
+                                    Text(book.name, fontWeight = FontWeight.Medium)
+                                    Text(book.server ?: "本机文件", style = MaterialTheme.typography.bodySmall,
+                                        color = palette.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            },
+                            trailingIcon = {
+                                if (selected == book.id) Icon(Icons.Default.Check, "已选中", tint = palette.primary)
+                                else Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                            },
+                            onClick = { expanded = false; if (selected != book.id) choose(book.id) })
+                        HorizontalDivider(color = palette.outlineVariant)
+                    }
+                }
+                TextButton({ expanded = false; add() }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                    Text("＋  添加词典", fontWeight = FontWeight.SemiBold)
                 }
             }
-            HorizontalDivider()
-            DropdownMenuItem(text = { Text("添加词典…") }, onClick = { expanded = false; add() })
         }
     }
 }
@@ -241,9 +270,9 @@ internal fun Reader(model: ReaderModel) {
                                     icon = { Icon(painterResource(icons[index]), null, Modifier.size(22.dp)) }, label = { Text(pageTitle.getValue(page)) })
                             }
                         }
-                        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (model.page != "Search") Text(pageTitle.getValue(model.page), style = MaterialTheme.typography.headlineMedium)
-                            else Text("Wikit", Modifier.padding(top = 6.dp), fontFamily = FontFamily.Serif, fontSize = 25.sp)
+                            else ReaderHeader { model.page = it }
                             ReaderPage(model, ready, books)
                         }
                     }
@@ -254,6 +283,41 @@ internal fun Reader(model: ReaderModel) {
                                 icon = { Icon(painterResource(icons[index]), null, Modifier.size(22.dp)) }, label = { Text(pageTitle.getValue(page)) })
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderHeader(navigate: (String) -> Unit) {
+    var showingTools by remember { mutableStateOf(false) }
+    val accent = MaterialTheme.colorScheme.primary
+    Row(Modifier.fillMaxWidth().height(57.dp), verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.size(23.dp, 24.dp)) {
+            val unit = size.width / 23
+            withTransform({ rotate(9f) }) {
+                listOf(19, 15, 22).forEachIndexed { index, height ->
+                    drawRect(accent,
+                        topLeft = Offset((3 + index * 7) * unit, size.height - height * unit),
+                        size = Size(4 * unit, height * unit))
+                }
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Text("Wikit", fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic,
+            fontWeight = FontWeight.Bold, fontSize = 29.sp)
+        Spacer(Modifier.weight(1f))
+        Box {
+            IconButton({ showingTools = true }) {
+                Text("⋯", fontSize = 24.sp, modifier = Modifier.semantics { contentDescription = "更多工具" })
+            }
+            DropdownMenu(expanded = showingTools, onDismissRequest = { showingTools = false }) {
+                listOf("Notes", "Preview", "Library").forEach { destination ->
+                    DropdownMenuItem(text = { Text(pageTitle.getValue(destination)) }, onClick = {
+                        showingTools = false
+                        navigate(destination)
+                    })
                 }
             }
         }
