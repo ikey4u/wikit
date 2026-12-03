@@ -54,37 +54,7 @@ class LookupTest {
                 compose.runOnUiThread { reader.search(book.getString("id"), "hello") }
                 compose.waitUntil(90000) { !reader.busy && reader.entry?.optString("dictionary") == book.getString("id") }
                 for (id in listOf("packed", "loose")) {
-                    val position = AtomicReference<FloatArray?>(null)
-                    compose.waitUntil(45000) {
-                        compose.runOnUiThread {
-                            val view = compose.activity.window.decorView.allViews.filterIsInstance<WebView>().firstOrNull()
-                            view?.evaluateJavascript("""
-                                (() => {
-                                  const link = document.querySelector('#$id');
-                                  if (!link || !link.href.startsWith('$scheme')) return null;
-                                  const r = link.getBoundingClientRect();
-                                  return [(r.x + r.width/2)*devicePixelRatio, (r.y + r.height/2)*devicePixelRatio];
-                                })()
-                            """.trimIndent()) { json ->
-                                if (json.startsWith("[")) {
-                                    val point = org.json.JSONArray(json)
-                                    val location = IntArray(2)
-                                    view.getLocationOnScreen(location)
-                                    position.set(floatArrayOf(location[0] + point.getDouble(0).toFloat(), location[1] + point.getDouble(1).toFloat()))
-                                }
-                            }
-                        }
-                        position.get() != null
-                    }
-                    val point = position.get()!!
-                    val down = android.os.SystemClock.uptimeMillis()
-                    for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
-                        val touch = android.view.MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action, point[0], point[1], 0)
-                        try {
-                            touch.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-                            instrumentation.sendPointerSync(touch)
-                        } finally { touch.recycle() }
-                    }
+                    tapWebLink("document.querySelector('#$id')", scheme)
                     val ended = AtomicReference(false)
                     compose.waitUntil(45000) {
                         compose.runOnUiThread {
@@ -100,6 +70,117 @@ class LookupTest {
                 }
             }
         } finally { root.deleteRecursively() }
+    }
+
+    @Test fun previewsLocalHtmlAndShowsMissingPronunciation() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val root = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "review-").toFile()
+        try {
+            val file = File(root, "Voices.mdx")
+            instrumentation.context.assets.open("audio/Voices.mdx").use { input ->
+                file.outputStream().use(input::copyTo)
+            }
+            val snapshot = DictionaryService.call(root, "importFiles", "paths" to org.json.JSONArray().put(file.path))
+            val id = snapshot.rows("dictionaries").single().getString("id")
+            val preview = File(root, "review.html")
+            preview.writeText("<meta charset=utf-8><h1>ginkgo</h1><p>扇形叶片</p>")
+            lateinit var reader: ReaderModel
+            compose.runOnUiThread { reader = ReaderModel(context.applicationContext as Application, root) }
+            compose.setContent { Reader(reader) }
+            compose.waitUntil(30000) { !reader.busy }
+            compose.runOnUiThread {
+                reader.page = "Preview"
+            }
+            compose.onNodeWithText("HTML file or folder").performTextInput(preview.path)
+            compose.onNodeWithText("刷新预览").performClick()
+            compose.onNodeWithText("词条预览").assertIsDisplayed()
+            assertWebContent("document.body.innerText", "扇形叶片")
+            captureReviewState("preview")
+            compose.onNodeWithText("查词").performClick()
+            compose.runOnUiThread { reader.search(id, "hello") }
+            assertWebContent("document.body.innerText", "hello")
+            assertTrue(reader.entry!!.getString("html").contains("data:audio/wav;base64,"))
+            tapWebLink("document.querySelector('a[data-wikit-audio]')", "data:")
+            assertWebContent("(document.querySelector('.wikit-pronunciation-error') || {}).innerText", "发音无法播放")
+            captureReviewState("audio-error")
+        } finally { root.deleteRecursively() }
+    }
+
+    private fun tapWebLink(selector: String, scheme: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val position = AtomicReference<FloatArray?>(null)
+        compose.waitUntil(45000) {
+            compose.runOnUiThread {
+                val view = compose.activity.window.decorView.allViews.filterIsInstance<WebView>().firstOrNull()
+                view?.evaluateJavascript("""
+                    (() => {
+                      const link = $selector;
+                      if (!link || !link.href.startsWith('$scheme')) return null;
+                      const r = link.getBoundingClientRect();
+                      return [(r.x + r.width / 2) * devicePixelRatio, (r.y + r.height / 2) * devicePixelRatio];
+                    })()
+                """.trimIndent()) { json ->
+                    if (json.startsWith("[")) {
+                        val point = org.json.JSONArray(json)
+                        val location = IntArray(2)
+                        view.getLocationOnScreen(location)
+                        position.set(floatArrayOf(location[0] + point.getDouble(0).toFloat(),
+                            location[1] + point.getDouble(1).toFloat()))
+                    }
+                }
+            }
+            position.get() != null
+        }
+        val (x, y) = requireNotNull(position.get())
+        val down = android.os.SystemClock.uptimeMillis()
+        for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+            val touch = android.view.MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action, x, y, 0)
+            try {
+                touch.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                instrumentation.sendPointerSync(touch)
+            } finally { touch.recycle() }
+        }
+    }
+
+    private fun assertWebContent(script: String, value: String) {
+        val text = AtomicReference("")
+        compose.waitUntil(45000) {
+            compose.runOnUiThread {
+                compose.activity.window.decorView.allViews.filterIsInstance<WebView>().firstOrNull()
+                    ?.evaluateJavascript(script) { text.set(it.orEmpty()) }
+            }
+            text.get().contains(value)
+        }
+    }
+
+    private fun captureReviewState(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("wikitVisualReview") != "true") return
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        if (android.os.Build.VERSION.SDK_INT < 29) return
+        val frameReady = AtomicReference(false)
+        compose.runOnUiThread {
+            val view = compose.activity.window.decorView.allViews.filterIsInstance<WebView>().firstOrNull()
+            if (view == null) frameReady.set(true)
+            else view.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) { frameReady.set(true) }
+            })
+        }
+        compose.waitUntil(10000) { frameReady.get() }
+        instrumentation.waitForIdleSync()
+        val resolver = instrumentation.targetContext.contentResolver
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "$name.png")
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/png")
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/WikitReview")
+        }
+        val bitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+        try {
+            val content = requireNotNull(resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+            requireNotNull(resolver.openOutputStream(content)).use { output ->
+                check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
+            }
+        } finally { bitmap.recycle() }
     }
 
     @Test fun readIndependentMdxFixture() {
@@ -234,6 +315,9 @@ class LookupTest {
             compose.onNodeWithText("预览夜间词条").performClick()
             compose.waitUntil(10000) { !reader.busy && reader.page == "Search" }
             assertEquals("dark", DictionaryService.call(root, "snapshot").getString("appearance"))
+            assertWebContent("document.body.innerText", "cat is an animal")
+            assertWebContent("getComputedStyle(document.documentElement).backgroundColor", "rgb(28, 33, 30)")
+            captureReviewState("night")
         } finally { root.deleteRecursively() }
     }
 }

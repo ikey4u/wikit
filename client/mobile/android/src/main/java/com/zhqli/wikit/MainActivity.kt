@@ -69,10 +69,19 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun EntryView(entry: JSONObject, modifier: Modifier) {
+private fun EntryView(entry: JSONObject, modifier: Modifier, dictionaryEntry: Boolean = false) {
     val html = entry.getString("html")
     val base = entry.getString("baseUrl")
-    key(html, base) {
+    val darkPaper = dictionaryEntry && MaterialTheme.colorScheme.background == darkReaderColors.background
+    val document = remember(html, darkPaper) {
+        if (darkPaper) html.replaceFirst("<head>", """
+            <head><style>
+            :root { color-scheme: dark; background: #1c211e; color: #e5e9e2; }
+            a { color: #afc9a7; }
+            </style>
+        """.trimIndent()) else html
+    }
+    key(document, base) {
         AndroidView(modifier = modifier, factory = { context ->
             WebView(context).apply {
                 // API 29's emulated GLES compositor can erase siblings when drawing a WebView.
@@ -80,7 +89,7 @@ private fun EntryView(entry: JSONObject, modifier: Modifier) {
                     setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                 }
                 tag = ZebkitViewer(this)
-                loadDataWithBaseURL(base, html, "text/html", "UTF-8", null)
+                loadDataWithBaseURL(base, document, "text/html", "UTF-8", null)
             }
         }, onRelease = { (it.tag as ZebkitViewer).destroy(); it.destroy() }, update = {})
     }
@@ -393,7 +402,7 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
                 if (candidates.isNotEmpty()) {
                     LookupCandidates(candidates, ready) { model.search(entry.getString("dictionary"), it, exact = true) }
                 } else if (entry.getInt("count") == 0) Text("没有找到词条")
-                else EntryView(entry, Modifier.fillMaxWidth().weight(1f))
+                else EntryView(entry, Modifier.fillMaxWidth().weight(1f), dictionaryEntry = true)
             }
         }
         "Library" -> Library(model, ready)
@@ -405,9 +414,17 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
         "Preview" -> {
             var path by rememberSaveable { mutableStateOf("") }
             var live by rememberSaveable { mutableStateOf(false) }
-            OutlinedTextField(path, { path = it }, label = { Text("HTML file or folder") })
+            val focus = LocalFocusManager.current
+            fun refresh() {
+                if (!ready || path.isBlank()) return
+                focus.clearFocus()
+                model.openPreview(path)
+            }
+            OutlinedTextField(path, { path = it }, label = { Text("HTML file or folder") },
+                singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { refresh() }))
             Row {
-                Button({ model.openPreview(path) }, enabled = ready && path.isNotBlank()) { Text("刷新预览") }
+                Button(::refresh, enabled = ready && path.isNotBlank()) { Text("刷新预览") }
                 TextButton({ live = !live }, enabled = path.isNotBlank()) { Text(if (live) "Stop live preview" else "Live preview") }
             }
             LaunchedEffect(live, path) { while (live && path.isNotBlank()) { delay(1500); if (!model.busy) model.openPreview(path) } }

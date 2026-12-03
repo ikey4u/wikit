@@ -20,6 +20,10 @@
     event.preventDefault();
     if (message) message.hidden = true;
     player.pause();
+    if (link.href.startsWith("data:audio/") && link.href.endsWith(";base64,")) {
+      failed();
+      return;
+    }
     player.src = link.href;
     if (!player.isConnected) document.body.append(player);
     player.play().catch(error => { if (error.name !== "AbortError") failed(); });
