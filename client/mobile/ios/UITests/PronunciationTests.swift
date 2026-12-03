@@ -13,7 +13,8 @@ final class PronunciationTests: XCTestCase {
     let app = XCUIApplication()
     app.launchEnvironment["WIKIT_UI_TEST_LIBRARY"] = UUID().uuidString
     app.launch()
-    let addButton = app.buttons["添加词典"]
+    let isPad = UIDevice.current.userInterfaceIdiom == .pad
+    let addButton = app.buttons[isPad ? "sidebar-add-dictionary" : "添加词典"]
     XCTAssertTrue(addButton.waitForExistence(timeout: 30))
     addButton.tap()
     func enterSource(_ address: String, using action: String) {
@@ -23,14 +24,20 @@ final class PronunciationTests: XCTestCase {
       field.typeText(address)
       app.buttons[action].tap()
     }
-    enterSource(download, using: "Download dictionary file")
+    enterSource(download, using: "download-dictionary")
     XCTAssertTrue(app.buttons["移除"].firstMatch.waitForExistence(timeout: 45))
     app.terminate()
     app.launch()
     let picker = app.buttons["dictionary-picker"]
     XCTAssertTrue(picker.waitForExistence(timeout: 30))
-    picker.tap()
-    app.buttons["添加词典…"].tap()
+    if isPad {
+      app.buttons["sidebar-add-dictionary"].tap()
+    } else {
+      picker.tap()
+      let add = app.buttons["dictionary-picker-add"]
+      XCTAssertTrue(add.waitForExistence(timeout: 10))
+      add.tap()
+    }
     enterSource(server, using: "连接在线词典")
     let registered = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", server)).firstMatch
     if !registered.waitForExistence(timeout: 3) {
@@ -66,24 +73,47 @@ final class PronunciationTests: XCTestCase {
       saveScreenshot("\(source)-pronunciation")
     }
     func saveScreenshot(_ name: String) {
-      let attachment = XCTAttachment(screenshot: app.screenshot())
+      let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
       attachment.name = name
       attachment.lifetime = .keepAlways
       add(attachment)
     }
     checkEntry("Local")
-    if UIDevice.current.userInterfaceIdiom == .pad {
+    if isPad {
       XCUIDevice.shared.orientation = .landscapeLeft
       let frame = app.frame
       XCTAssertGreaterThan(frame.width, frame.height)
+      XCTAssertLessThanOrEqual(picker.frame.maxX, frame.maxX)
     }
     picker.tap()
     let online = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Voices · ")).firstMatch
     XCTAssertTrue(online.waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["Voices"].exists)
     saveScreenshot("Dictionary-picker")
-    online.tap()
+    if isPad {
+      app.buttons["Voices"].tap()
+      let heading = app.staticTexts["sidebar-dictionaries"]
+      XCTAssertTrue(heading.waitForExistence(timeout: 10))
+      let localBook = app.buttons["sidebar-local-dictionary"]
+      let onlineBook = app.buttons["sidebar-online-dictionary"]
+      XCTAssertTrue(localBook.isHittable)
+      XCTAssertTrue(onlineBook.isHittable)
+      XCTAssertEqual(localBook.label, "Voices · 本地")
+      XCTAssertEqual(onlineBook.label, "Voices · 在线")
+      saveScreenshot("iPad-fixed-dictionaries")
+      onlineBook.tap()
+    } else {
+      online.tap()
+    }
     XCTAssertEqual(query.value as? String, "hello")
     checkEntry("Online")
+    if isPad {
+      XCUIDevice.shared.orientation = .portrait
+      for page in ["收藏", "历史", "笔记", "词库", "设置"] {
+        app.buttons[page].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["sidebar-dictionaries"].isHittable)
+        saveScreenshot("iPad-\(page)")
+      }
+    }
   }
 }

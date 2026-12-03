@@ -7,7 +7,9 @@ enum Page: String, CaseIterable {
   case history = "历史"
   case notes = "笔记"
   case library = "词库"
+  case addSource = "添加词典"
   case preview = "预览"
+  case settings = "设置"
 }
 
 @MainActor
@@ -89,11 +91,16 @@ final class Reader: ObservableObject {
     page = .search
   }
   func choose(_ id: String) {
+    if selected == id {
+      page = .search
+      return
+    }
     run {
       let word = self.entry == nil ? "" : self.query.trimmingCharacters(in: .whitespacesAndNewlines)
       _ = try await self.call("select", ["dictionary": id], as: Acknowledgment.self)
       self.selected = id
       self.entry = nil
+      self.page = .search
       if !word.isEmpty { try await self.lookup(id, word) }
     }
   }
