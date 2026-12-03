@@ -105,8 +105,9 @@ def verify(archive_dir, screenshot, review=None):
                     break
             if not visible:
                 raise RuntimeError('Dictionary artwork did not appear in the Wikit window')
-            user.PostMessageW(handle, 0x0010, 0, 0)  # WM_CLOSE
-            if process.wait(timeout=20) != 0:
+            if not user.PostMessageW(handle, 0x0010, 0, 0):  # WM_CLOSE
+                raise ctypes.WinError()
+            if process.wait(timeout=30) != 0:
                 raise RuntimeError('Closing the dictionary window returned an error')
         finally:
             if process.poll() is None:

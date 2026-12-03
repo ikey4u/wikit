@@ -212,6 +212,8 @@ impl Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
+        // On Windows the engine closes the view after GPUI has released its window.
+        #[cfg(not(target_os = "windows"))]
         self.view.close();
         #[cfg(target_os = "linux")]
         if let Some((connection, keys)) = &self.keys {
