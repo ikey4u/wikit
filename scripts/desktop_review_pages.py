@@ -158,9 +158,6 @@ def capture_reading_routes(output, logical_size, top_inset, click, screenshot, w
     if tap(settings) and tap(preview) and submit(address, preview_file, refresh):
         snap("preview", 1.4)
 
-    if tap(library) and tap((width - 66, 205 + margin)) and tap((width - 59, 347 + margin)):
-        snap("remove-source")
-        key("escape")
     if (tap((60, 200 + margin)) and tap((408, 174 + margin)) and tap(settings)
             and tap((width - 66, 174 + margin)) and tap((302, 238 + margin))):
         snap("night", 1.4)
@@ -240,4 +237,7 @@ def capture_reading_routes(output, logical_size, top_inset, click, screenshot, w
                         snap("lookup-error", 1.0)
         finally:
             server.shutdown()
+    if tap(library) and tap((width - 66, 205 + margin)) and tap((width - 59, 347 + margin)):
+        snap("remove-source")
+        key("escape")
     return captures

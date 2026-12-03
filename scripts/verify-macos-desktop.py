@@ -21,6 +21,7 @@ guard CGDisplayIsActive(CGMainDisplayID()) != 0 else { exit(3) }
 let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
 guard session["CGSSessionScreenIsLocked"] as? Bool != true else { exit(3) }
 let pid = Int32(CommandLine.arguments[1])!
+let targetWindow = CommandLine.arguments.count == 3 ? UInt32(CommandLine.arguments[2]) : nil
 if CommandLine.arguments.count == 3 && CommandLine.arguments[2] == "activate" {
     guard let application = NSRunningApplication(processIdentifier: pid),
           application.activate(options: []) else { exit(4) }
@@ -39,7 +40,7 @@ if CommandLine.arguments.count == 4 {
     }
     exit(0)
 }
-if CommandLine.arguments.count == 3 {
+if CommandLine.arguments.count == 3 && targetWindow == nil {
     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { exit(4) }
     let key = CommandLine.arguments[2]
     let shortcuts: [String: (UInt16, CGEventFlags)] = [
@@ -62,6 +63,7 @@ for window in windows {
     if window[kCGWindowOwnerPID as String] as? Int32 == pid,
        window[kCGWindowLayer as String] as? Int == 0,
        let number = window[kCGWindowNumber as String] as? UInt32,
+       targetWindow == nil || targetWindow == number,
        let bounds = window[kCGWindowBounds as String] as? NSDictionary,
        let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) {
         let isFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
@@ -76,7 +78,7 @@ for window in windows {
 
 def capture_pages(locator, pid, window, entry, output, work, fixture):
     def active_region():
-        query = subprocess.run([locator, str(pid)], text=True, capture_output=True, timeout=5)
+        query = subprocess.run([locator, str(pid), window], text=True, capture_output=True, timeout=5)
         number, _, region = query.stdout.strip().partition(" ")
         return region if not query.returncode and number == window and region != "-" else None
 
