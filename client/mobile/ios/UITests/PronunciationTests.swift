@@ -45,8 +45,18 @@ final class PronunciationTests: XCTestCase {
       let web = app.webViews.firstMatch
       XCTAssertTrue(web.staticTexts["\(source) greeting from Voices."].waitForExistence(timeout: 30))
       for (link, id) in [("MDD pronunciation", "packed"), ("External pronunciation", "loose")] {
-        web.links[link].tap()
-        XCTAssertTrue(web.staticTexts["\(source) \(id) playback ended"].waitForExistence(timeout: 20))
+        let pronunciation = web.links[link]
+        XCTAssertTrue(pronunciation.waitForExistence(timeout: 10))
+        let frame = pronunciation.frame
+        XCTAssertFalse(frame.isEmpty, "The pronunciation link must have a visible frame.")
+        // WebKit's accessibility hit point can be outside the visible link on iPad.
+        app.coordinate(withNormalizedOffset: .zero)
+          .withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY))
+          .tap()
+        XCTAssertTrue(
+          web.staticTexts["\(source) \(id) playback ended"].waitForExistence(timeout: 20),
+          "\(source) \(link) did not finish playing."
+        )
       }
       saveScreenshot("\(source)-pronunciation")
     }
