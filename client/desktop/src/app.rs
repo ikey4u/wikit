@@ -169,27 +169,7 @@ impl Wikit {
         });
         cx.subscribe_in(&dictionary_picker, window, |this, _, event, window, cx| {
             if let SelectEvent::Confirm(Some(id)) = event {
-                if this.selected != *id {
-                    this.selected = id.clone();
-                    let word = this
-                        .definition
-                        .take()
-                        .map(|_| this.search.read(cx).value().trim().to_owned())
-                        .filter(|word| !word.is_empty());
-                    let dictionary = id.clone();
-                    this.request::<serde_json::Value>(
-                        Request::Select {
-                            dictionary: id.clone(),
-                        },
-                        window,
-                        cx,
-                        move |this, _, window, cx| {
-                            if let Some(word) = word {
-                                this.lookup(Some(Bookmark { dictionary, word }), window, cx);
-                            }
-                        },
-                    );
-                }
+                this.choose_dictionary(id.clone(), window, cx);
             }
         })
         .detach();
@@ -407,6 +387,42 @@ impl Wikit {
             self.sync_browser_scheme(cx);
         }
         self.data = snapshot;
+    }
+
+    fn choose_dictionary(
+        &mut self,
+        dictionary: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
+            return;
+        }
+        self.navigate(Page::Search, cx);
+        if self.selected == dictionary {
+            return;
+        }
+        let word = self.definition.as_ref().and_then(|_| {
+            let word = self.search.read(cx).value().trim().to_owned();
+            (!word.is_empty()).then_some(word)
+        });
+        self.request::<serde_json::Value>(
+            Request::Select {
+                dictionary: dictionary.clone(),
+            },
+            window,
+            cx,
+            move |this, _, window, cx| {
+                this.selected = dictionary.clone();
+                this.definition = None;
+                this.dictionary_picker.update(cx, |picker, cx| {
+                    picker.set_selected_value(&dictionary, window, cx);
+                });
+                if let Some(word) = word {
+                    this.lookup(Some(Bookmark { dictionary, word }), window, cx);
+                }
+            },
+        );
     }
 
     fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {

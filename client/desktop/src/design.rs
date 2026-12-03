@@ -128,6 +128,12 @@ pub fn icon(name: IconName, size: f32) -> Icon {
     Icon::new(name).size(px(size))
 }
 
+pub fn brand_mark(size: f32) -> Icon {
+    Icon::default()
+        .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 26"><path fill="currentColor" d="M5 4h5L6 25H1zm8 5h5l-3 16h-5zm9-8h5l-5 24h-5z"/></svg>"#)
+        .size(px(size))
+}
+
 pub fn history_icon(size: f32) -> Icon {
     Icon::default().data(br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2.3 7.1M3 4v7h7"/><path d="M12 7v5l3 2"/></svg>"#).size(px(size))
 }

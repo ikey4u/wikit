@@ -103,24 +103,119 @@ impl Wikit {
                     .pb(px(24.))
                     .gap(px(10.))
                     .items_center()
-                    .when(compact, |row| {
-                        row.child(icon(IconName::BookOpen, 22.).text_color(p.accent))
-                    })
+                    .child(design::brand_mark(if compact { 22. } else { 26. }).text_color(p.accent))
                     .when(!compact, |row| {
                         row.child(
                             div()
-                                .font_family("Georgia")
-                                .text_size(px(29.))
-                                .font_weight(FontWeight::MEDIUM)
+                                .font_family(if cfg!(target_os = "linux") {
+                                    "Liberation Serif"
+                                } else {
+                                    "Georgia"
+                                })
+                                .text_size(px(35.))
+                                .italic()
+                                .font_weight(FontWeight::BOLD)
                                 .text_color(p.ink)
                                 .child("Wikit"),
                         )
                     }),
             )
             .child(nav)
+            .when(!compact, |rail| rail.child(self.sidebar_dictionaries(cx)))
             .child(div().flex_1())
             .child(div().mx(px(12.)).my(px(16.)).h(px(1.)).bg(p.line))
             .child(tools)
+            .into_any_element()
+    }
+
+    fn sidebar_dictionaries(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::get(cx);
+        let mut books = v_flex()
+            .id("sidebar-dictionaries")
+            .min_h_0()
+            .overflow_y_scroll();
+
+        for book in &self.data.dictionaries {
+            let id = book.id.clone();
+            let active = self.selected == book.id;
+            let online = book.server.is_some();
+            let source = if online { "在线" } else { "本地" };
+            let label = format!("{} · {source}", book.name);
+            let spine = if online {
+                rgb(0xa87948).into()
+            } else {
+                p.accent
+            };
+
+            books = books.child(
+                Button::new(SharedString::from(format!("sidebar-dictionary-{id}")))
+                    .tooltip(label.clone())
+                    .accessibility_label(label)
+                    .selected(active)
+                    .disabled(self.busy)
+                    .custom(
+                        ButtonCustomVariant::new(cx)
+                            .color(if active { p.tint } else { p.sidebar })
+                            .foreground(p.ink)
+                            .hover(p.soft)
+                            .active(p.tint),
+                    )
+                    .w_full()
+                    .h(px(38.))
+                    .rounded(px(5.))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().w(px(3.)).h(px(15.)).flex_shrink_0().bg(spine))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .when(active, |name| name.font_weight(FontWeight::SEMIBOLD))
+                                    .child(book.name.clone()),
+                            )
+                            .when(online, |row| {
+                                row.child(icon(IconName::Globe, 13.).text_color(p.muted))
+                            }),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose_dictionary(id.clone(), window, cx);
+                    })),
+            );
+        }
+
+        v_flex()
+            .min_h_0()
+            .mx(px(6.))
+            .mt(px(24.))
+            .pt(px(16.))
+            .border_t_1()
+            .border_color(p.line)
+            .child(div().pl(px(5.)).pb(px(6.)).child(eyebrow("我的词典", p)))
+            .child(books)
+            .child(
+                Button::new("sidebar-add-dictionary")
+                    .ghost()
+                    .w_full()
+                    .h(px(38.))
+                    .accessibility_label("添加词典")
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_color(p.muted)
+                            .text_size(px(12.))
+                            .child(icon(IconName::Plus, 15.))
+                            .child("添加词典"),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.navigate(Page::Library, cx))),
+            )
             .into_any_element()
     }
 
