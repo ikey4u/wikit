@@ -284,9 +284,13 @@ struct ReaderView: View {
         Button("预览") { reader.page = .preview }
       }
       Section("词典来源") {
-        ForEach(Array(reader.catalog.sources.enumerated()), id: \.offset) { index, name in
+        ForEach(Array(reader.catalog.sources.enumerated()), id: \.offset) { index, source in
           HStack {
-            Text(name)
+            if let url = URL(string: source), url.isFileURL {
+              Label(url.lastPathComponent, systemImage: "doc")
+            } else {
+              Label(source, systemImage: "globe")
+            }
             Spacer()
             Button("移除", role: .destructive) { removeIndex = index }
           }

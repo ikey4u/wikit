@@ -33,6 +33,9 @@ final class PronunciationTests: XCTestCase {
     app.buttons["添加词典…"].tap()
     enterSource(server, using: "连接在线词典")
     let registered = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", server)).firstMatch
+    if !registered.waitForExistence(timeout: 3) {
+      app.swipeUp()
+    }
     XCTAssertTrue(registered.waitForExistence(timeout: 30))
     app.terminate()
     app.launch()
