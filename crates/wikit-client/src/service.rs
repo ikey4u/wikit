@@ -194,43 +194,44 @@ fn dictionary_id(source: &str, remote: &str) -> String {
     format!("{}:{remote}", source_id(source))
 }
 
+fn source_dictionaries(state: &State, source: &str) -> Result<Vec<Dictionary>> {
+    let url = source_url(source)?;
+    if url.scheme() == "file" {
+        let path = url.to_file_path().map_err(|_| "Invalid file URI")?;
+        let name = match state.titles.get(source).filter(|_| path.is_file()) {
+            Some(title) => title.clone(),
+            None => LocalBook::open(path)
+                .map_err(|e| e.to_string())?
+                .name()
+                .to_owned(),
+        };
+        return Ok(vec![Dictionary {
+            id: dictionary_id(source, "local"),
+            name,
+            server: None,
+        }]);
+    }
+
+    let list: Vec<wikit_proto_meta::Meta> =
+        get(&url, "list", &[])?.json().map_err(|e| e.to_string())?;
+    let server = url[url::Position::BeforeHost..url::Position::AfterPath]
+        .trim_end_matches('/')
+        .to_owned();
+    Ok(list
+        .into_iter()
+        .map(|item| Dictionary {
+            id: dictionary_id(source, &item.id),
+            name: item.name,
+            server: Some(server.clone()),
+        })
+        .collect())
+}
+
 fn catalog(state: &State) -> (Vec<Dictionary>, Vec<String>) {
     let mut dictionaries = Vec::new();
     let mut errors = Vec::new();
     for (i, source) in state.sources.iter().enumerate() {
-        let result = (|| -> Result<Vec<Dictionary>> {
-            let url = source_url(source)?;
-            if url.scheme() == "file" {
-                let path = url.to_file_path().map_err(|_| "Invalid file URI")?;
-                let name = match state.titles.get(source).filter(|_| path.is_file()) {
-                    Some(title) => title.clone(),
-                    None => LocalBook::open(path)
-                        .map_err(|e| e.to_string())?
-                        .name()
-                        .to_owned(),
-                };
-                Ok(vec![Dictionary {
-                    id: dictionary_id(source, "local"),
-                    name,
-                    server: None,
-                }])
-            } else {
-                let list: Vec<wikit_proto_meta::Meta> =
-                    get(&url, "list", &[])?.json().map_err(|e| e.to_string())?;
-                let server = url[url::Position::BeforeHost..url::Position::AfterPath]
-                    .trim_end_matches('/')
-                    .to_owned();
-                Ok(list
-                    .into_iter()
-                    .map(|d| Dictionary {
-                        id: dictionary_id(source, &d.id),
-                        name: d.name,
-                        server: Some(server.clone()),
-                    })
-                    .collect())
-            }
-        })();
-        match result {
+        match source_dictionaries(state, source) {
             Ok(mut list) => dictionaries.append(&mut list),
             Err(e) => errors.push(format!("Source {}: {e}", i + 1)),
         }
@@ -248,6 +249,15 @@ mod wikit_proto_meta {
 
 fn snapshot(state: &State, root: &Path) -> Value {
     let (dictionaries, errors) = catalog(state);
+    snapshot_with_catalog(state, root, dictionaries, errors)
+}
+
+fn snapshot_with_catalog(
+    state: &State,
+    root: &Path,
+    dictionaries: Vec<Dictionary>,
+    errors: Vec<String>,
+) -> Value {
     let sources: Vec<String> = state
         .sources
         .iter()
@@ -448,10 +458,16 @@ pub(super) fn execute_for_view(
         }
         Request::AddSource { source } => {
             let source = source_url(&source)?.to_string();
-            if !state.sources.contains(&source) {
+            if state.sources.contains(&source) {
+                changed = false;
+                snapshot(&state, root)
+            } else {
+                let mut added = source_dictionaries(&state, &source)?;
+                let (mut dictionaries, errors) = catalog(&state);
+                dictionaries.append(&mut added);
                 state.sources.push(source);
+                snapshot_with_catalog(&state, root, dictionaries, errors)
             }
-            snapshot(&state, root)
         }
         Request::RemoveSource { index } => {
             if index >= state.sources.len() {
@@ -753,6 +769,37 @@ mod tests {
         assert_eq!(read_state(root.path()).unwrap().appearance, "system");
         assert!(source_url("javascript:alert(1)").is_err());
         assert!(source_url("relative/path").is_err());
+    }
+    #[test]
+    fn a_failed_new_connection_leaves_existing_sources_intact() {
+        let root = clean();
+        let file = fixture(root.path(), "existing");
+        let before = call(root.path(), json!({"action":"addSource", "source":file}));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let source = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader, Write};
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut incoming = BufReader::new(&socket);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                assert!(incoming.read_line(&mut line).unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            socket
+                .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+        });
+        let failure = dispatch(
+            root.path(),
+            &json!({"action":"addSource", "source":source}).to_string(),
+        );
+        server.join().unwrap();
+        assert!(failure.is_err());
+        assert_eq!(call(root.path(), json!({"action":"snapshot"})), before);
     }
     #[test]
     fn remote_query_encodes_search_and_dictionary_names() {

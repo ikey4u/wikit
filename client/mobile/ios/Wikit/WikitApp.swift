@@ -179,7 +179,9 @@ struct ReaderView: View {
     .padding(.vertical, sizeClass == .regular ? 13 : 4)
     .foregroundColor(FolioColors.ink).background(FolioColors.canvas).disabled(reader.busy)
     .navigationTitle(destination.rawValue)
-    .navigationBarHidden(destination == .search && sizeClass == .compact)
+    .navigationBarHidden(sizeClass == .compact && [
+      .search, .appearance, .about, .noteDetail, .noteEditor, .legacyNotes, .readingPreferences,
+    ].contains(destination))
     .toolbar {
       if [.addSource, .notes, .preview, .settings].contains(destination) {
         Button("完成") { reader.page = .library }
@@ -212,7 +214,7 @@ struct ReaderView: View {
         {
           readingButton("写笔记", "square.and.pencil") {
             reader.editNote(for: reader.currentEntry)
-          }
+          }.accessibilityIdentifier("open-word-note")
           let saved = reader.catalog.favorites.contains(Bookmark(word: word, dictionary: book))
           readingButton(saved ? "Unfavorite" : "Favorite", saved ? "star.fill" : "star") {
             reader.run { try await reader.mutate("favorite", ["dictionary": book, "word": word]) }
@@ -375,8 +377,11 @@ struct ReaderView: View {
   private func readingButton(_ title: String, _ symbol: String, action: @escaping () -> Void)
     -> some View
   {
-    Button(action: action) { Image(systemName: symbol).frame(width: 44, height: 44) }
-      .accessibilityLabel(Text(title))
+    Button(action: action) {
+      Image(systemName: symbol).frame(width: 44, height: 44).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(Text(title))
   }
 
   private func submit() {
@@ -460,7 +465,7 @@ struct ReaderView: View {
 
   private var sourceForm: some View {
     VStack(alignment: .leading, spacing: 16) {
-      pageHeading("添加词典")
+      if sizeClass == .regular { pageHeading("添加词典") }
       Button { pickingFile = true } label: {
         Label("导入本地文件", systemImage: "folder")
       }

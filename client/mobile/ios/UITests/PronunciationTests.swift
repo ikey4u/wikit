@@ -111,7 +111,7 @@ final class PronunciationTests: XCTestCase {
     }
     XCTAssertEqual(query.value as? String, "hello")
     checkEntry("Online")
-    let addNote = app.buttons["写笔记"]
+    let addNote = app.buttons["open-word-note"]
     XCTAssertTrue(addNote.waitForExistence(timeout: 10))
     addNote.tap()
     let title = app.textFields["word-note-title"]
