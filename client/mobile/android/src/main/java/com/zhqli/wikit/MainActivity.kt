@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.*
@@ -351,16 +352,22 @@ private fun ReaderHeader(navigate: (String) -> Unit) {
 private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: List<BookOption>) {
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(model.entry) {
-        if (model.entry != null) {
-            focus.clearFocus()
-            keyboard?.hide()
+    val view = LocalView.current
+    val dismissKeyboard = {
+        keyboard?.hide()
+        focus.clearFocus(force = true)
+        (view.context as? android.app.Activity)?.window?.let { window ->
+            WindowCompat.getInsetsController(window, view).hide(WindowInsetsCompat.Type.ime())
+        }
+    }
+    LaunchedEffect(model.entry, model.failedLookupServer) {
+        if (model.entry != null || model.failedLookupServer != null) {
+            dismissKeyboard()
         }
     }
     val submit = {
         if (ready && model.query.isNotBlank() && books.isNotEmpty()) {
-            keyboard?.hide()
-            focus.clearFocus(force = true)
+            dismissKeyboard()
             model.search()
         }
     }
