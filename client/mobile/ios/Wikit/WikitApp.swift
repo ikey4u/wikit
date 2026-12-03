@@ -154,16 +154,18 @@ struct ReaderView: View {
           .textInputAutocapitalization(.never).disableAutocorrection(true).submitLabel(.search)
           .accessibilityIdentifier("lookup-query")
           .onSubmit(submit)
-        if !reader.query.isEmpty {
-          Button {
-            reader.query = ""
-            reader.entry = nil
-            editingQuery = true
-          } label: {
-            Image(systemName: "xmark").font(.system(size: 14))
-              .frame(width: 44, height: 46)
-          }.accessibilityLabel("清除输入")
+        Button {
+          reader.query = ""
+          reader.entry = nil
+          editingQuery = true
+        } label: {
+          Image(systemName: "xmark").font(.system(size: 14))
+            .frame(width: 44, height: 46)
         }
+        .accessibilityLabel("清除输入")
+        .accessibilityHidden(reader.query.isEmpty)
+        .disabled(reader.query.isEmpty)
+        .opacity(reader.query.isEmpty ? 0 : 1)
         let empty = reader.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         Button(action: submit) {
           Text("查词").font(.system(size: 14, weight: .semibold))

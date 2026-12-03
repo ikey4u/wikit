@@ -43,7 +43,9 @@ final class PronunciationTests: XCTestCase {
     let query = app.textFields["lookup-query"]
     XCTAssertTrue(query.waitForExistence(timeout: 30))
     query.tap()
-    query.typeText("hello\n")
+    query.typeText("hello")
+    XCTAssertEqual(query.value as? String, "hello")
+    app.buttons["lookup-submit"].tap()
     func checkEntry(_ source: String) {
       let web = app.webViews.firstMatch
       XCTAssertTrue(web.staticTexts["\(source) greeting from Voices."].waitForExistence(timeout: 30))
