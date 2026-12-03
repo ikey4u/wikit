@@ -127,12 +127,15 @@ final class PronunciationTests: XCTestCase {
       XCTAssertLessThanOrEqual(picker.frame.maxX, frame.maxX)
     }
     picker.tap()
-    let online = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Voices · ")).firstMatch
+    let localInPicker = app.buttons["Voices"]
+    XCTAssertTrue(localInPicker.waitForExistence(timeout: 10))
+    let online = app.buttons.matching(NSPredicate(
+      format: "label BEGINSWITH %@ AND NOT (identifier BEGINSWITH %@)", "Voices · ", "sidebar-"
+    )).firstMatch
     XCTAssertTrue(online.waitForExistence(timeout: 10))
-    XCTAssertTrue(app.buttons["Voices"].exists)
     saveScreenshot("Dictionary-picker")
     if isPad {
-      app.buttons["Voices"].tap()
+      localInPicker.tap()
       let heading = app.staticTexts["sidebar-dictionaries"]
       XCTAssertTrue(heading.waitForExistence(timeout: 10))
       let localBook = app.buttons["sidebar-local-dictionary"]
