@@ -851,7 +851,7 @@ struct ReaderView: View {
         }
       }.buttonStyle(.bordered)
         .disabled(reader.currentEntry == nil && reader.catalog.history.isEmpty)
-      Button("返回设置") { reader.page = .settings }
+      settingsBack
     }
   }
 
@@ -876,9 +876,21 @@ struct ReaderView: View {
         }
         Divider()
         Link("项目主页", destination: URL(string: "https://github.com/ikey4u/wikit")!)
-        Button("返回设置") { reader.page = .settings }
+        settingsBack
       }
     }
+  }
+
+  private var settingsBack: some View {
+    Button {
+      reader.page = .settings
+    } label: {
+      Text("返回设置")
+        .frame(minHeight: 36)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.bordered)
+    .accessibilityIdentifier("settings-back")
   }
 
   @ViewBuilder private func bookmarks(_ destination: Page) -> some View {

@@ -240,11 +240,20 @@ final class PronunciationTests: XCTestCase {
     app.buttons["settings-appearance"].tap()
     XCTAssertTrue(app.buttons["预览夜间词条"].waitForExistence(timeout: 10))
     saveScreenshot("\(device)-appearance")
-    app.buttons["返回设置"].tap()
+    func returnToSettings() {
+      let back = app.buttons["settings-back"]
+      XCTAssertTrue(back.waitForExistence(timeout: 10))
+      back.tap()
+      if !preferences.waitForExistence(timeout: 4), back.isHittable {
+        back.tap()
+      }
+      XCTAssertTrue(preferences.waitForExistence(timeout: 10), "The settings overview must reopen.")
+    }
+    returnToSettings()
     app.buttons["settings-about"].tap()
     XCTAssertTrue(app.staticTexts["MIT"].waitForExistence(timeout: 10))
     saveScreenshot("\(device)-about")
-    app.buttons["返回设置"].tap()
+    returnToSettings()
     preferences.tap()
     let reading = app.descendants(matching: .any)["reading-font-size"].firstMatch
     XCTAssertTrue(reading.waitForExistence(timeout: 10))
