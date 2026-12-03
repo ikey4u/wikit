@@ -83,7 +83,10 @@ struct FolioSidebar: View {
   }
 
   private func navigationRow(_ destination: Page, symbol: String) -> some View {
-    let active = destination == page || (destination == .library && [.addSource, .preview].contains(page))
+    let active = destination == page
+      || (destination == .library && [.addSource, .preview].contains(page))
+      || (destination == .notes && [.noteDetail, .noteEditor, .legacyNotes].contains(page))
+      || (destination == .settings && page == .readingPreferences)
     return Button { navigate(destination) } label: {
       HStack(spacing: 12) {
         Image(systemName: symbol).frame(width: 20)

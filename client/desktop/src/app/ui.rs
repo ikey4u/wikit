@@ -1,10 +1,10 @@
 use super::*;
-use crate::design::{self, Palette, eyebrow, heading, icon, keycap, panel};
+use crate::design::{self, Palette, eyebrow, heading, icon, panel};
 use gpui_kit::component::{
     Disableable, IconName, Selectable, Sizable, TitleBar,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex,
-    input::{Input, Textarea},
+    input::Input,
     select::Select,
     v_flex,
 };
@@ -22,6 +22,7 @@ impl Page {
             Self::Notes => IconName::FileText,
             Self::Library => IconName::FolderClosed,
             Self::Preview => IconName::SquareTerminal,
+            Self::ReadingPreferences => IconName::BookOpen,
         }
     }
 }
@@ -87,6 +88,7 @@ impl Wikit {
         }
         let mut tools = v_flex().gap(px(2.));
         tools = tools.child(self.nav_item(Page::Preview, compact, cx));
+        tools = tools.child(self.nav_item(Page::ReadingPreferences, compact, cx));
         v_flex()
             .w(px(if compact { 60. } else { design::SIDEBAR }))
             .flex_shrink_0()
@@ -534,6 +536,13 @@ impl Wikit {
                 .any(|b| b.dictionary == definition.dictionary && b.word == definition.word);
             let (dictionary, word) = (definition.dictionary.clone(), definition.word.clone());
             if definition.count > 0 {
+                toolbar = toolbar.child(
+                    quiet_button("write-word-note", "写笔记", IconName::FileText, p, cx).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.open_word_note(None, true, window, cx);
+                        }),
+                    ),
+                );
                 toolbar = toolbar.child(
                     Button::new("favorite")
                         .small()
@@ -1100,47 +1109,6 @@ impl Wikit {
             .into_any_element()
     }
 
-    fn notes_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = Palette::get(cx);
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .gap(px(20.))
-            .child(
-                h_flex()
-                    .justify_between()
-                    .items_end()
-                    .child(heading(
-                        "Notes",
-                        "Examples, connections and words in your own voice.",
-                        p,
-                    ))
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(keycap(shortcut("S"), p))
-                            .child(
-                                Button::new("save-notes")
-                                    .label("Save notes")
-                                    .primary()
-                                    .disabled(self.busy)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.save_notes(window, cx)
-                                    })),
-                            ),
-                    ),
-            )
-            .child(
-                panel(p)
-                    .flex_1()
-                    .min_h_0()
-                    .p(px(20.))
-                    .child(Textarea::new(&self.notes).bordered(false).h_full()),
-            )
-            .into_any_element()
-    }
-
     fn preview_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::get(cx);
         let live = self.live_preview.is_some();
@@ -1240,8 +1208,19 @@ impl Render for Wikit {
                 self.preview_path.read(cx).focus_handle(cx),
             ),
             (
-                self.page == Page::Notes,
+                self.page == Page::Notes
+                    && matches!(self.note_page, super::reading::NotePage::Legacy),
                 self.notes.read(cx).focus_handle(cx),
+            ),
+            (
+                self.page == Page::Notes
+                    && matches!(self.note_page, super::reading::NotePage::Edit { .. }),
+                self.note_title.read(cx).focus_handle(cx),
+            ),
+            (
+                self.page == Page::Notes
+                    && matches!(self.note_page, super::reading::NotePage::Edit { .. }),
+                self.note_text.read(cx).focus_handle(cx),
             ),
         ];
         let stranded = fields
@@ -1261,6 +1240,7 @@ impl Render for Wikit {
             Page::Notes => self.notes_page(cx),
             Page::Library => self.library(cx),
             Page::Preview => self.preview_page(cx),
+            Page::ReadingPreferences => self.reading_preferences(cx),
         };
         let content = v_flex()
             .flex_1()

@@ -40,6 +40,12 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
     var page by mutableStateOf("Search")
     var query by mutableStateOf("")
     var notes by mutableStateOf("")
+    var noteTitle by mutableStateOf("")
+    var noteText by mutableStateOf("")
+    var openedNoteId by mutableStateOf<Int?>(null); private set
+    private var noteEntry: JSONObject? = null
+    private var noteReturn = "Notes"
+    val wordNote: JSONObject? get() = snapshot.rows("wordNotes").firstOrNull { it.getInt("id") == openedNoteId }
     var selected by mutableStateOf(""); private set
     var busy by mutableStateOf(false); private set
     var message by mutableStateOf("")
@@ -98,6 +104,43 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
         val result = call(action, *args)
         applySnapshot(if (result.has("dictionaries")) result else call("snapshot"))
         if (action == "saveNotes") message = "Notes saved"
+    }
+    fun showNote(id: Int) {
+        openedNoteId = id
+        page = "NoteDetail"
+    }
+    fun editNote(note: JSONObject? = null, linkCurrent: Boolean = false) {
+        val current = entry?.takeIf { linkCurrent && it.optInt("count") > 0 }?.let {
+            JSONObject().put("dictionary", it.getString("dictionary")).put("word", it.getString("word"))
+        }
+        val match = note ?: current?.let { bookmark ->
+            snapshot.rows("wordNotes").firstOrNull { candidate ->
+                candidate.optJSONObject("entry")?.let {
+                    it.optString("dictionary") == bookmark.optString("dictionary") &&
+                        it.optString("word") == bookmark.optString("word")
+                } == true
+            }
+        }
+        noteReturn = page
+        openedNoteId = match?.getInt("id")
+        noteEntry = match?.optJSONObject("entry") ?: current
+        noteTitle = match?.getString("title") ?: current?.optString("word").orEmpty()
+        noteText = match?.getString("text").orEmpty()
+        page = "NoteEditor"
+    }
+    fun cancelNote() { page = noteReturn }
+    fun saveWordNote() = perform {
+        val args = mutableListOf<Pair<String, Any>>("title" to noteTitle, "text" to noteText)
+        openedNoteId?.let { args.add("id" to it) }
+        noteEntry?.let { args.add("entry" to it) }
+        val note = call("saveWordNote", *args.toTypedArray())
+        applySnapshot(call("snapshot"))
+        showNote(note.getInt("id"))
+    }
+    fun saveReadingPreferences(preferences: JSONObject) = perform {
+        call("saveReadingPreferences", "preferences" to preferences)
+        applySnapshot(call("snapshot"))
+        page = "Library"
     }
     fun openPreview(path: String) = perform { preview = call("preview", "path" to path) }
     fun importFiles(uris: List<Uri>) = perform {

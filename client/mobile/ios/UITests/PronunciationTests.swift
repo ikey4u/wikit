@@ -14,9 +14,13 @@ final class PronunciationTests: XCTestCase {
     app.launchEnvironment["WIKIT_UI_TEST_LIBRARY"] = UUID().uuidString
     app.launch()
     let isPad = UIDevice.current.userInterfaceIdiom == .pad
+    let device = isPad ? "iPad" : "iPhone"
     let addButton = app.buttons[isPad ? "sidebar-add-dictionary" : "添加词典"]
     XCTAssertTrue(addButton.waitForExistence(timeout: 30))
+    saveScreenshot("\(device)-welcome")
     addButton.tap()
+    XCTAssertTrue(app.textFields["词典文件网址或服务器地址"].waitForExistence(timeout: 10))
+    saveScreenshot("\(device)-add-source")
     func enterSource(_ address: String, using action: String) {
       let field = app.textFields["词典文件网址或服务器地址"]
       XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -107,13 +111,70 @@ final class PronunciationTests: XCTestCase {
     }
     XCTAssertEqual(query.value as? String, "hello")
     checkEntry("Online")
+    let addNote = app.buttons["写笔记"]
+    XCTAssertTrue(addNote.waitForExistence(timeout: 10))
+    addNote.tap()
+    let title = app.textFields["word-note-title"]
+    XCTAssertTrue(title.waitForExistence(timeout: 10))
+    XCTAssertEqual(title.value as? String, "hello")
+    saveScreenshot("\(device)-note-editor")
+    let editor = app.textViews["word-note-text"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 10))
+    editor.tap()
+    editor.typeText("Personal entry note")
+    XCTAssertTrue((editor.value as? String)?.contains("Personal entry note") == true)
+    app.buttons["完成输入"].tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+    let saveNote = app.buttons["保存笔记"]
+    XCTAssertTrue(saveNote.isHittable)
+    saveScreenshot("\(device)-note-editor-filled")
+    saveNote.tap()
+    XCTAssertTrue(app.staticTexts["Personal entry note"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+    saveScreenshot("\(device)-note-detail")
+    app.terminate()
+    app.launch()
+    if !isPad {
+      let more = app.buttons["更多工具"]
+      XCTAssertTrue(more.waitForExistence(timeout: 10))
+      more.tap()
+      saveScreenshot("\(device)-more")
+    }
+    app.buttons["笔记"].firstMatch.tap()
+    let storedNote = app.buttons["word-note-1"]
+    XCTAssertTrue(storedNote.waitForExistence(timeout: 10))
+    saveScreenshot("\(device)-notes-list")
+    storedNote.tap()
+    app.buttons["打开词条"].tap()
+    XCTAssertTrue(app.webViews.firstMatch.staticTexts["Online greeting from Voices."].waitForExistence(timeout: 30))
+    app.buttons["Favorite"].tap()
+    XCTAssertTrue(app.buttons["Unfavorite"].waitForExistence(timeout: 10))
     if isPad {
-      XCUIDevice.shared.orientation = .portrait
       for page in ["收藏", "历史", "笔记", "词库", "设置"] {
         app.buttons[page].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["sidebar-dictionaries"].isHittable)
         saveScreenshot("iPad-\(page)")
       }
+    } else {
+      app.tabBars.buttons["收藏"].tap()
+      saveScreenshot("iPhone-收藏")
+      app.tabBars.buttons["历史"].tap()
+      saveScreenshot("iPhone-历史")
+      app.tabBars.buttons["查词"].tap()
+      app.buttons["更多工具"].tap()
+      app.buttons["设置"].tap()
     }
+    let preferences = app.buttons["字号、行间距与词典样式"]
+    XCTAssertTrue(preferences.waitForExistence(timeout: 10))
+    saveScreenshot("\(device)-settings")
+    preferences.tap()
+    let reading = app.descendants(matching: .any)["reading-font-size"].firstMatch
+    XCTAssertTrue(reading.waitForExistence(timeout: 10))
+    reading.tap()
+    app.buttons["最大 · 22px"].tap()
+    XCTAssertTrue(app.switches["显示双语例句"].exists)
+    saveScreenshot("\(device)-reading-preferences")
+    app.buttons["保存阅读偏好"].tap()
+    XCTAssertTrue(app.staticTexts["设置总览"].waitForExistence(timeout: 10))
   }
 }

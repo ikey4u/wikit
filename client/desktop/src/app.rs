@@ -1,3 +1,4 @@
+mod reading;
 mod ui;
 
 use crate::browser::Browser;
@@ -10,7 +11,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use serde::de::DeserializeOwned;
 use std::{path::PathBuf, rc::Rc, time::Duration};
-use wikit_client::{Bookmark, Client, Definition, HtmlPage, Request, Snapshot};
+use wikit_client::{Bookmark, Client, Definition, HtmlPage, ReadingPreferences, Request, Snapshot};
 
 actions!(
     wikit,
@@ -37,6 +38,7 @@ enum Page {
     Notes,
     Library,
     Preview,
+    ReadingPreferences,
 }
 impl Page {
     const ALL: [Self; 6] = [
@@ -55,6 +57,7 @@ impl Page {
             Self::Notes => "笔记",
             Self::Library => "词库",
             Self::Preview => "预览",
+            Self::ReadingPreferences => "阅读偏好",
         }
     }
 }
@@ -133,6 +136,10 @@ pub struct Wikit {
     preview_path: Entity<InputState>,
     notes: Entity<TextareaState>,
     notes_ready: bool,
+    note_page: reading::NotePage,
+    note_title: Entity<InputState>,
+    note_text: Entity<TextareaState>,
+    reading_draft: ReadingPreferences,
     selected: String,
     server_mode: bool,
     busy: bool,
@@ -181,6 +188,8 @@ impl Wikit {
         });
         let notes =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("Write an example or a note…"));
+        let note_title = cx.new(|cx| InputState::new(window, cx).placeholder("标题"));
+        let note_text = cx.new(|cx| TextareaState::new(window, cx).placeholder("笔记内容"));
         cx.subscribe_in(&search, window, |this, _, event, window, cx| match event {
             InputEvent::PressEnter { .. } => this.lookup(None, window, cx),
             InputEvent::Change | InputEvent::Focus | InputEvent::Blur => cx.notify(),
@@ -266,6 +275,10 @@ impl Wikit {
             preview_path,
             notes,
             notes_ready: false,
+            note_page: reading::NotePage::Directory,
+            note_title,
+            note_text,
+            reading_draft: ReadingPreferences::default(),
             selected: String::new(),
             server_mode: false,
             busy: false,
@@ -430,6 +443,12 @@ impl Wikit {
             return;
         }
         self.page = page;
+        if page == Page::Notes {
+            self.note_page = reading::NotePage::Directory;
+        }
+        if page == Page::ReadingPreferences {
+            self.reading_draft = self.data.reading.clone();
+        }
         if page != Page::Preview {
             self.live_preview = None;
         }
@@ -657,16 +676,6 @@ impl Wikit {
                 }
                 this.preview = Some(preview);
             },
-        );
-    }
-
-    fn save_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let notes = self.notes.read(cx).value().to_string();
-        self.request::<serde_json::Value>(
-            Request::SaveNotes { notes },
-            window,
-            cx,
-            |this, _, window, cx| this.flash("Notes saved", window, cx),
         );
     }
 

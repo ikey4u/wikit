@@ -113,7 +113,9 @@ private val darkReaderColors = darkColorScheme(
 )
 
 private val pageTitle = mapOf("Search" to "查词", "Favorites" to "收藏", "History" to "历史",
-    "Library" to "词库", "Preview" to "词条预览", "Notes" to "笔记")
+    "Library" to "词库", "Preview" to "词条预览", "Notes" to "笔记",
+    "NoteDetail" to "词条笔记", "NoteEditor" to "编辑笔记", "LegacyNotes" to "旧版笔记",
+    "ReadingPreferences" to "阅读偏好")
 
 @Composable
 private fun LookupField(query: String, update: (String) -> Unit, clear: () -> Unit,
@@ -237,7 +239,9 @@ internal fun Reader(model: ReaderModel) {
     val ready = !model.busy
     BackHandler(model.page != "Search" || model.entry != null) {
         when (model.page) {
-            "Notes", "Preview" -> model.page = "Library"
+            "NoteEditor" -> model.cancelNote()
+            "NoteDetail", "LegacyNotes" -> model.page = "Notes"
+            "Notes", "Preview", "ReadingPreferences" -> model.page = "Library"
             "Search" -> model.clear()
             else -> model.page = "Search"
         }
@@ -313,7 +317,7 @@ private fun ReaderHeader(navigate: (String) -> Unit) {
                 Text("⋯", fontSize = 24.sp, modifier = Modifier.semantics { contentDescription = "更多工具" })
             }
             DropdownMenu(expanded = showingTools, onDismissRequest = { showingTools = false }) {
-                listOf("Notes", "Preview", "Library").forEach { destination ->
+                listOf("Notes", "Preview", "ReadingPreferences", "Library").forEach { destination ->
                     DropdownMenuItem(text = { Text(pageTitle.getValue(destination)) }, onClick = {
                         showingTools = false
                         navigate(destination)
@@ -369,6 +373,9 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
                     model.entry?.takeIf { it.getInt("count") > 0 }?.let { entry ->
                         val word = entry.getString("word")
                         val book = entry.getString("dictionary")
+                        IconButton({ model.editNote(linkCurrent = true) }, enabled = ready) {
+                            Icon(painterResource(R.drawable.ic_note), "写笔记")
+                        }
                         val saved = model.snapshot.rows("favorites").any { it.optString("word") == word && it.optString("dictionary") == book }
                         IconButton({ model.mutate("favorite", "dictionary" to book, "word" to word) }, enabled = ready) {
                             if (saved) Icon(Icons.Default.Star, "Unfavorite", tint = colors.primary)
@@ -384,10 +391,7 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
             }
         }
         "Library" -> Library(model, ready)
-        "Notes" -> {
-            OutlinedTextField(model.notes, { model.notes = it }, Modifier.fillMaxWidth().weight(1f), label = { Text("Notes") })
-            Button({ model.mutate("saveNotes", "notes" to model.notes) }, enabled = ready) { Text("保存笔记") }
-        }
+        "Notes", "NoteDetail", "NoteEditor", "LegacyNotes", "ReadingPreferences" -> FolioReadingPages(model)
         "Preview" -> {
             var path by rememberSaveable { mutableStateOf("") }
             var live by rememberSaveable { mutableStateOf(false) }
@@ -437,8 +441,9 @@ private fun Library(model: ReaderModel, ready: Boolean) {
         removal?.let { index -> AlertDialog(onDismissRequest = { removal = null }, title = { Text("Remove this source?") },
             confirmButton = { TextButton({ removal = null; model.mutate("removeSource", "index" to index) }) { Text("Remove") } },
             dismissButton = { TextButton({ removal = null }) { Text("取消") } }) }
-        TextButton({ model.page = "Notes" }) { Text("Notes") }
-        TextButton({ model.page = "Preview" }) { Text("Preview") }
+        TextButton({ model.page = "Notes" }) { Text("笔记") }
+        TextButton({ model.page = "Preview" }) { Text("预览") }
+        TextButton({ model.page = "ReadingPreferences" }) { Text("阅读偏好") }
         Choice("外观", listOf("system", "light", "dark").map { it to it }, ready) { model.mutate("appearance", "appearance" to it) }
     }
 }

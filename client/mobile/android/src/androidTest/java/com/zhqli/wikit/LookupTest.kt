@@ -173,6 +173,19 @@ class LookupTest {
                 visibleText.get().contains("cat is an animal")
             }
             assertEquals(books[1], DictionaryService.call(root, "snapshot").getString("selected"))
+            compose.onNodeWithContentDescription("写笔记").performClick()
+            compose.onNode(hasSetTextAction() and hasText("笔记内容")).performTextInput("My entry note")
+            compose.onNodeWithText("保存笔记").performClick()
+            compose.waitUntil(10000) { !reader.busy && reader.page == "NoteDetail" }
+            compose.onNodeWithText("My entry note").assertIsDisplayed()
+            val note = DictionaryService.call(root, "snapshot").rows("wordNotes").single()
+            assertEquals("My entry note", note.getString("text"))
+            assertEquals(books[1], note.getJSONObject("entry").getString("dictionary"))
+            compose.onNodeWithText("返回笔记").performClick()
+            compose.onNodeWithText("My entry note").performClick()
+            compose.onNodeWithText("打开词条").performClick()
+            compose.waitUntil(10000) { !reader.busy && reader.page == "Search" }
+            assertEquals(books[1], reader.entry?.optString("dictionary"))
         } finally { root.deleteRecursively() }
     }
 }

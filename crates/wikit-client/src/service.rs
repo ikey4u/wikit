@@ -1,4 +1,7 @@
 mod imports;
+mod reading;
+
+pub use reading::{ReadingPreferences, WordNote};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -30,6 +33,8 @@ struct State {
     history: Vec<Bookmark>,
     favorites: Vec<Bookmark>,
     notes: String,
+    word_notes: Vec<WordNote>,
+    reading: ReadingPreferences,
     appearance: String,
 }
 
@@ -51,17 +56,48 @@ pub struct Dictionary {
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Request {
     Snapshot,
-    AddSource { source: String },
-    RemoveSource { index: usize },
-    Select { dictionary: String },
-    Lookup { dictionary: String, word: String },
-    Favorite { dictionary: String, word: String },
+    AddSource {
+        source: String,
+    },
+    RemoveSource {
+        index: usize,
+    },
+    Select {
+        dictionary: String,
+    },
+    Lookup {
+        dictionary: String,
+        word: String,
+    },
+    Favorite {
+        dictionary: String,
+        word: String,
+    },
     ClearHistory,
-    SaveNotes { notes: String },
-    Appearance { appearance: String },
-    Import { source: String },
-    ImportFiles { paths: Vec<PathBuf> },
-    Preview { path: String },
+    SaveNotes {
+        notes: String,
+    },
+    SaveWordNote {
+        id: Option<u32>,
+        title: String,
+        text: String,
+        entry: Option<Bookmark>,
+    },
+    SaveReadingPreferences {
+        preferences: ReadingPreferences,
+    },
+    Appearance {
+        appearance: String,
+    },
+    Import {
+        source: String,
+    },
+    ImportFiles {
+        paths: Vec<PathBuf>,
+    },
+    Preview {
+        path: String,
+    },
 }
 
 fn http() -> Result<reqwest::blocking::Client> {
@@ -227,7 +263,7 @@ fn snapshot(state: &State, root: &Path) -> Value {
         .collect();
     json!({"dictionaries": dictionaries, "errors": errors, "sources": sources, "selected": state.selected,
         "history": state.history, "favorites": state.favorites, "notes": state.notes,
-        "appearance": state.appearance, "dataDirectory": root.to_string_lossy()})
+        "wordNotes": state.word_notes, "reading": state.reading, "appearance": state.appearance, "dataDirectory": root.to_string_lossy()})
 }
 
 fn escape(text: &str) -> String {
@@ -369,8 +405,14 @@ fn lookup(state: &State, id: &str, word: &str, embed_remote_audio: bool) -> Resu
         body.push_str("<p>No matching entry. Try another spelling.</p>");
     }
     let audio_script = include_str!("service/audio.js");
+    let defaults = state.reading.stylesheet();
+    let style = if state.reading.preserve_dictionary_style {
+        style
+    } else {
+        String::new()
+    };
     let html = format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base href="{}"><style>body{{font-family:system-ui,sans-serif;margin:20px;line-height:1.6;overflow-wrap:anywhere}}img,video{{max-width:100%}}article+article{{border-top:1px solid #ddd;margin-top:24px}}</style><style>{style}</style></head><body>{body}<script>{audio_script}</script><script>{script}</script></body></html>"#,
+        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base href="{}"><style>{defaults}</style><style>{style}</style></head><body>{body}<script>{audio_script}</script><script>{script}</script></body></html>"#,
         escape(&base)
     );
     Ok(
@@ -464,6 +506,20 @@ pub(super) fn execute_for_view(
             state.notes = notes;
             json!({"ok":true})
         }
+        Request::SaveWordNote {
+            id,
+            title,
+            text,
+            entry,
+        } => {
+            let note = reading::save_note(&mut state.word_notes, id, title, text, entry)?;
+            json!(note)
+        }
+        Request::SaveReadingPreferences { preferences } => {
+            preferences.validate()?;
+            state.reading = preferences;
+            json!({"ok":true})
+        }
         Request::Appearance { appearance } => {
             if !matches!(appearance.as_str(), "system" | "light" | "dark") {
                 return Err("Invalid appearance".into());
@@ -525,6 +581,101 @@ mod tests {
         .unwrap();
         root
     }
+    #[test]
+    fn word_notes_keep_same_named_sources_distinct_and_preserve_legacy_text() {
+        let root = clean();
+        let root = root.path();
+        call(
+            root,
+            json!({"action":"saveNotes", "notes":"Previous notebook"}),
+        );
+        let local = json!({"dictionary":"local:book", "word":"hello"});
+        let online = json!({"dictionary":"remote:book", "word":"hello"});
+        let first = call(
+            root,
+            json!({
+                "action":"saveWordNote", "title":"Local word", "text":"First entry", "entry":local,
+            }),
+        );
+        let second = call(
+            root,
+            json!({
+                "action":"saveWordNote", "title":"Online word", "text":"Second entry", "entry":online,
+            }),
+        );
+        assert_ne!(first["id"], second["id"]);
+        let edited = call(
+            root,
+            json!({
+                "action":"saveWordNote", "id":first["id"], "title":"Local edited", "text":"Revised entry",
+            }),
+        );
+        assert_eq!(edited["entry"], local);
+        let revived = call(root, json!({"action":"snapshot"}));
+        assert_eq!(revived["notes"], "Previous notebook");
+        assert_eq!(revived["wordNotes"], json!([edited, second]));
+        let missing = execute(
+            root,
+            Request::SaveWordNote {
+                id: Some(42),
+                title: "Unknown".into(),
+                text: "Unknown".into(),
+                entry: None,
+            },
+        );
+        assert!(missing.is_err());
+        assert_eq!(
+            call(root, json!({"action":"snapshot"}))["wordNotes"],
+            revived["wordNotes"]
+        );
+    }
+
+    #[test]
+    fn reading_preferences_survive_restart_and_change_rendered_entry() {
+        let root = clean();
+        let root = root.path();
+        let dictionary = fixture(root, "reader");
+        let snapshot = call(root, json!({"action":"import","source":dictionary}));
+        let id = &snapshot["dictionaries"][0]["id"];
+        let preferences = json!({
+            "fontSize":22, "lineSpacing":20, "preserveDictionaryStyle":false, "bilingualExamples":false,
+        });
+        call(
+            root,
+            json!({"action":"saveReadingPreferences","preferences":preferences}),
+        );
+        assert_eq!(
+            call(root, json!({"action":"snapshot"}))["reading"],
+            preferences
+        );
+        let entry = call(
+            root,
+            json!({"action":"lookup", "dictionary":id, "word":"hello"}),
+        );
+        let html = entry["html"].as_str().unwrap();
+        assert!(html.contains("font-size:22px;line-height:2.0"));
+        assert!(
+            html.contains(
+                "[data-example-translation],.example-translation{display:none!important}"
+            )
+        );
+        assert!(html.contains("Hello world"));
+        let invalid = execute(
+            root,
+            Request::SaveReadingPreferences {
+                preferences: ReadingPreferences {
+                    font_size: 255,
+                    ..Default::default()
+                },
+            },
+        );
+        assert!(invalid.is_err());
+        assert_eq!(
+            call(root, json!({"action":"snapshot"}))["reading"],
+            preferences
+        );
+    }
+
     #[test]
     fn import_lookup_favorite_and_restart() {
         let root = clean();

@@ -1,6 +1,6 @@
 //! Framework-independent client operations shared by desktop and mobile.
 mod service;
-pub use service::{Bookmark, Dictionary, Request, dispatch, execute};
+pub use service::{Bookmark, Dictionary, ReadingPreferences, Request, WordNote, dispatch, execute};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::path::PathBuf;
@@ -15,6 +15,10 @@ pub struct Snapshot {
     pub history: Vec<Bookmark>,
     pub favorites: Vec<Bookmark>,
     pub notes: String,
+    #[serde(default)]
+    pub word_notes: Vec<WordNote>,
+    #[serde(default)]
+    pub reading: ReadingPreferences,
     pub appearance: String,
     pub data_directory: String,
 }

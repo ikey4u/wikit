@@ -6,9 +6,23 @@ struct Book: Decodable, Identifiable {
   let server: String?
 }
 
-struct Bookmark: Decodable, Hashable {
+struct Bookmark: Codable, Hashable {
   let word: String
   let dictionary: String
+}
+
+struct WordNote: Decodable, Identifiable {
+  let id: UInt32
+  let title: String
+  let text: String
+  let entry: Bookmark?
+}
+
+struct ReadingPreferences: Codable, Equatable {
+  var fontSize = 17
+  var lineSpacing = 18
+  var preserveDictionaryStyle = true
+  var bilingualExamples = true
 }
 
 struct Catalog: Decodable {
@@ -19,6 +33,8 @@ struct Catalog: Decodable {
   var sources: [String] = []
   var errors: [String] = []
   var notes = ""
+  var wordNotes: [WordNote] = []
+  var reading = ReadingPreferences()
   var appearance = "system"
 }
 

@@ -6,6 +6,10 @@ enum Page: String, CaseIterable {
   case favorites = "收藏"
   case history = "历史"
   case notes = "笔记"
+  case noteDetail = "词条笔记"
+  case noteEditor = "编辑笔记"
+  case legacyNotes = "旧版笔记"
+  case readingPreferences = "阅读偏好"
   case library = "词库"
   case addSource = "添加词典"
   case preview = "预览"
@@ -21,6 +25,22 @@ final class Reader: ObservableObject {
   @Published var entry: Document?
   @Published var preview: Document?
   @Published var notes = ""
+  @Published var openedNote: UInt32?
+  @Published var noteTitle = ""
+  @Published var noteText = ""
+  @Published var readingDraft = ReadingPreferences()
+  private var noteEntry: Bookmark?
+  private var noteReturn = Page.notes
+
+  var wordNote: WordNote? {
+    catalog.wordNotes.first { $0.id == openedNote }
+  }
+
+  var currentEntry: Bookmark? {
+    guard let entry, (entry.count ?? 0) > 0, let dictionary = entry.dictionary, let word = entry.word
+    else { return nil }
+    return Bookmark(word: word, dictionary: dictionary)
+  }
   @Published var message = ""
   @Published var busy = false
   private let service: DictionaryService
@@ -109,6 +129,54 @@ final class Reader: ObservableObject {
     try await refresh()
     if action == "saveNotes" { message = "Notes saved" }
   }
+  func showNote(_ note: WordNote) {
+    openedNote = note.id
+    page = .noteDetail
+  }
+
+  func editNote(_ note: WordNote? = nil, for entry: Bookmark? = nil) {
+    let match = note ?? entry.flatMap { entry in
+      catalog.wordNotes.first { $0.entry == entry }
+    }
+    noteReturn = page
+    openedNote = match?.id
+    noteEntry = match?.entry ?? entry
+    noteTitle = match?.title ?? entry?.word ?? ""
+    noteText = match?.text ?? ""
+    page = .noteEditor
+  }
+
+  func cancelNote() {
+    page = noteReturn
+  }
+
+  func saveWordNote() {
+    run {
+      var fields: [String: Any] = ["title": self.noteTitle, "text": self.noteText]
+      if let id = self.openedNote { fields["id"] = id }
+      if let entry = self.noteEntry {
+        fields["entry"] = ["dictionary": entry.dictionary, "word": entry.word]
+      }
+      let note = try await self.call("saveWordNote", fields, as: WordNote.self)
+      try await self.refresh()
+      self.showNote(note)
+    }
+  }
+
+  func openReadingPreferences() {
+    readingDraft = catalog.reading
+    page = .readingPreferences
+  }
+
+  func saveReadingPreferences() {
+    run {
+      let data = try JSONEncoder().encode(self.readingDraft)
+      let values = try JSONSerialization.jsonObject(with: data)
+      try await self.mutate("saveReadingPreferences", ["preferences": values])
+      self.page = .settings
+    }
+  }
+
   func openPreview(_ path: String) async throws {
     preview = try await call("preview", ["path": path], as: Document.self)
   }

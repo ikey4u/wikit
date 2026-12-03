@@ -49,7 +49,10 @@ struct ReaderView: View {
 
   @Environment(\.horizontalSizeClass) private var sizeClass
   @State private var libraryPage = Page.library
-  private let libraryDestinations: [Page] = [.library, .addSource, .notes, .preview, .settings]
+  private let libraryDestinations: [Page] = [
+    .library, .addSource, .notes, .noteDetail, .noteEditor, .legacyNotes, .preview, .settings,
+    .readingPreferences
+  ]
 
   private var tab: Binding<Page> {
     Binding(
@@ -155,16 +158,8 @@ struct ReaderView: View {
       case .library: library
       case .addSource: sourceForm
       case .favorites, .history: bookmarks(destination)
-      case .notes:
-        pageHeading("笔记")
-        TextEditor(text: $reader.notes)
-          .accessibilityLabel("笔记内容")
-          .padding(6)
-          .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(FolioColors.line))
-        Button("保存笔记") {
-          reader.run { try await reader.mutate("saveNotes", ["notes": reader.notes]) }
-        }
-        .buttonStyle(.bordered)
+      case .notes, .noteDetail, .noteEditor, .legacyNotes, .readingPreferences:
+        FolioReadingPages(reader: reader)
       case .settings:
         pageHeading("设置总览")
         settings
@@ -213,6 +208,9 @@ struct ReaderView: View {
         if let entry = reader.entry, let word = entry.word, let book = entry.dictionary,
           (entry.count ?? 0) > 0
         {
+          readingButton("写笔记", "square.and.pencil") {
+            reader.editNote(for: reader.currentEntry)
+          }
           let saved = reader.catalog.favorites.contains(Bookmark(word: word, dictionary: book))
           readingButton(saved ? "Unfavorite" : "Favorite", saved ? "star.fill" : "star") {
             reader.run { try await reader.mutate("favorite", ["dictionary": book, "word": word]) }
@@ -502,6 +500,11 @@ struct ReaderView: View {
   private var settings: some View {
     List {
       Section("外观与主题") { appearancePicker.listRowBackground(FolioColors.paper) }
+      Section("阅读偏好") {
+        Button { reader.openReadingPreferences() } label: {
+          Label("字号、行间距与词典样式", systemImage: "textformat.size")
+        }.listRowBackground(FolioColors.paper)
+      }
       Section("服务器连接") {
         Button { reader.page = .library } label: { Label("管理词典来源", systemImage: "globe") }
           .listRowBackground(FolioColors.paper)
