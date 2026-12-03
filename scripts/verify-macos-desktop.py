@@ -20,6 +20,18 @@ guard CGDisplayIsActive(CGMainDisplayID()) != 0 else { exit(3) }
 let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
 guard session["CGSSessionScreenIsLocked"] as? Bool != true else { exit(3) }
 let pid = Int32(CommandLine.arguments[1])!
+if CommandLine.arguments.count == 3 {
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+          let code = UInt16(CommandLine.arguments[2]) else { exit(4) }
+    let source = CGEventSource(stateID: .hidSystemState)
+    for down in [true, false] {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+        else { exit(4) }
+        event.flags = .maskCommand
+        event.postToPid(pid)
+    }
+    exit(0)
+}
 let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                        kCGNullWindowID) as? [[String: Any]] ?? []
 for window in windows {
@@ -38,7 +50,33 @@ for window in windows {
 """
 
 
-def capture(archive: Path, screenshot: Path) -> None:
+def capture_pages(locator, pid, window, entry, output):
+    output.mkdir(parents=True, exist_ok=True)
+    previous = entry.convert("RGB").tobytes()
+    for key, name in [(19, "favorites-empty"), (20, "history"), (23, "library")]:
+        event = subprocess.run([locator, str(pid), str(key)], timeout=5)
+        if event.returncode:
+            return
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            time.sleep(0.5)
+            query = subprocess.run([locator, str(pid)], text=True, capture_output=True, timeout=5)
+            number, _, region = query.stdout.strip().partition(" ")
+            if query.returncode or number != window or region == "-":
+                return
+            path = output / f"{name}.png"
+            subprocess.run(["screencapture", "-o", "-x", "-R", region, path], timeout=15)
+            if not path.is_file():
+                continue
+            with Image.open(path) as screenshot:
+                pixels = screenshot.convert("RGB").tobytes()
+                if pixels != previous and not contains_artwork(screenshot):
+                    previous = pixels
+                    break
+            path.unlink()
+
+
+def capture(archive: Path, screenshot: Path, review: Path | None = None) -> None:
     fixture = Path(__file__).resolve().parents[1] / "client/desktop/tests/fixtures/lookup/smoke.wikit"
     with tempfile.TemporaryDirectory(prefix="wikit-mac-window-") as work:
         root = Path(work)
@@ -74,6 +112,8 @@ def capture(archive: Path, screenshot: Path) -> None:
                                 with Image.open(capture_path) as capture:
                                     if contains_artwork(capture):
                                         screenshot.write_bytes(capture_path.read_bytes())
+                                        if review is not None:
+                                            capture_pages(locator, app.pid, window, capture, review)
                                         return
                                 # Keep the last actual window capture for diagnosis.
                                 if kind == "-l":
@@ -93,5 +133,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("screenshot", type=Path)
+    parser.add_argument("--review-dir", type=Path)
     args = parser.parse_args()
-    capture(args.archive.resolve(), args.screenshot.resolve())
+    capture(args.archive.resolve(), args.screenshot.resolve(), args.review_dir)

@@ -32,7 +32,30 @@ def visible_window(user, process_id):
     return windows[0] if windows else None
 
 
-def verify(archive_dir, screenshot):
+def capture_pages(user, handle, box, entry, output):
+    output.mkdir(parents=True, exist_ok=True)
+    user.SetForegroundWindow(handle)
+    if user.GetForegroundWindow() != handle:
+        return
+
+    previous = entry.tobytes()
+    for key, name in [('2', 'favorites-empty'), ('3', 'history'), ('5', 'library')]:
+        user.keybd_event(0x11, 0, 0, 0)  # Ctrl
+        user.keybd_event(ord(key), 0, 0, 0)
+        user.keybd_event(ord(key), 0, 2, 0)
+        user.keybd_event(0x11, 0, 2, 0)
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline and user.GetForegroundWindow() == handle:
+            time.sleep(0.5)
+            image = ImageGrab.grab(bbox=box).convert('RGB')
+            pixels = image.tobytes()
+            if pixels != previous and not contains_artwork(image):
+                image.save(output / f'{name}.png')
+                previous = pixels
+                break
+
+
+def verify(archive_dir, screenshot, review=None):
     archive, = archive_dir.glob('*-windows-x64.zip')
     root = Path(__file__).resolve().parents[1]
     fixture = root / 'client/desktop/tests/fixtures/lookup/smoke.wikit'
@@ -65,6 +88,8 @@ def verify(archive_dir, screenshot):
                 image = ImageGrab.grab(bbox=box).convert('RGB')
                 if contains_artwork(image):
                     image.save(screenshot)
+                    if review is not None:
+                        capture_pages(user, handle, box, image, review)
                     visible = True
                     break
             if not visible:
@@ -79,4 +104,4 @@ def verify(archive_dir, screenshot):
 
 
 if __name__ == '__main__':
-    verify(Path(sys.argv[1]), Path(sys.argv[2]))
+    verify(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]) if len(sys.argv) > 3 else None)

@@ -59,13 +59,13 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           python -m pip install --quiet Pillow
-          python scripts/verify-windows-desktop.py dist windows-window.png
+          python scripts/verify-windows-desktop.py dist windows-window.png desktop-review
       - name: Capture the visible dictionary window on macOS
         if: runner.os == 'macOS'
         continue-on-error: true
         run: |
           python -m pip install --quiet Pillow
-          python scripts/verify-macos-desktop.py dist/wikit-*-macos-arm64.zip macos-window.png
+          python scripts/verify-macos-desktop.py dist/wikit-*-macos-arm64.zip macos-window.png --review-dir desktop-review
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.name }}
@@ -80,4 +80,5 @@ jobs:
             windows-window.png
             macos-window.png
             macos-window-shell.png
+            desktop-review/*.png
           if-no-files-found: error

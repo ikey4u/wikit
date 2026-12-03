@@ -56,6 +56,7 @@ enum Page {
     Appearance,
     About,
     ReadingPreferences,
+    Shortcuts,
 }
 impl Page {
     const ALL: [Self; 6] = [
@@ -86,6 +87,7 @@ impl Page {
             Self::Appearance => "外观",
             Self::About => "关于与版本",
             Self::ReadingPreferences => "阅读偏好",
+            Self::Shortcuts => "键盘快捷键",
         }
     }
 }

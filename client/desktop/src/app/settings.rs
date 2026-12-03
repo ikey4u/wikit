@@ -9,12 +9,14 @@ impl Wikit {
         match self.page {
             Page::Appearance => self.appearance_page(p, cx),
             Page::About => self.about_page(p, cx),
+            Page::Shortcuts => self.shortcuts_page(p, cx),
             _ => {
                 let mut page = v_flex().gap(px(10.)).child(heading("设置总览", "", p));
                 for (title, summary, destination) in [
                     ("外观与主题", "跟随系统、浅色、深色", Page::Appearance),
                     ("阅读偏好", "字号、行距与词典样式", Page::ReadingPreferences),
                     ("服务器连接", "管理远程词典来源", Page::Library),
+                    ("键盘快捷键", "查看查词和笔记操作的按键", Page::Shortcuts),
                     ("关于 Wikit", "版本、协议与项目说明", Page::About),
                 ] {
                     page = page.child(
@@ -150,6 +152,56 @@ impl Wikit {
                     )
                     .child(self.return_to_settings(cx)),
             )
+            .into_any_element()
+    }
+
+    fn shortcuts_page(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let primary = if cfg!(target_os = "macos") {
+            "⌘ "
+        } else {
+            "Ctrl + "
+        };
+        let mut bindings = v_flex().gap(px(6.));
+        for (title, description, keys) in [
+            ("查找单词", "聚焦搜索输入", format!("{primary}F")),
+            ("保存笔记", "保存正在编辑的笔记", format!("{primary}S")),
+            ("返回", "查看上一个查询结果", "Alt + ←".to_string()),
+            ("前进", "查看下一个查询结果", "Alt + →".to_string()),
+            ("关闭词条", "退出当前查词结果", "Esc".to_string()),
+        ] {
+            bindings = bindings.child(
+                panel(p).p(px(14.)).child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(16.))
+                        .child(
+                            v_flex()
+                                .gap(px(4.))
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                                .child(
+                                    div()
+                                        .text_color(p.muted)
+                                        .text_size(px(12.))
+                                        .child(description),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .bg(p.soft)
+                                .rounded(px(5.))
+                                .px(px(8.))
+                                .py(px(4.))
+                                .child(keys),
+                        ),
+                ),
+            );
+        }
+        v_flex()
+            .gap(px(14.))
+            .child(heading("键盘快捷键", "", p))
+            .child(bindings)
+            .child(h_flex().child(self.return_to_settings(cx)))
             .into_any_element()
     }
 

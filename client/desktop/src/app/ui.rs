@@ -30,7 +30,7 @@ impl Page {
             | Self::ImportSuccess
             | Self::ImportError => IconName::FolderClosed,
             Self::Preview => IconName::SquareTerminal,
-            Self::Settings | Self::Appearance | Self::About => IconName::Settings,
+            Self::Settings | Self::Appearance | Self::About | Self::Shortcuts => IconName::Settings,
             Self::ReadingPreferences => IconName::BookOpen,
         }
     }
@@ -241,7 +241,7 @@ impl Wikit {
             || (page == Page::Settings
                 && matches!(
                     self.page,
-                    Page::Appearance | Page::About | Page::ReadingPreferences
+                    Page::Appearance | Page::About | Page::ReadingPreferences | Page::Shortcuts
                 ));
         let count = match page {
             Page::Favorites => self.data.favorites.len(),
@@ -1321,7 +1321,9 @@ impl Render for Wikit {
             }
             Page::ImportProgress | Page::ImportSuccess | Page::ImportError => self.import_flow(cx),
             Page::Preview => self.preview_page(cx),
-            Page::Settings | Page::Appearance | Page::About => self.settings_page(cx),
+            Page::Settings | Page::Appearance | Page::About | Page::Shortcuts => {
+                self.settings_page(cx)
+            }
             Page::ReadingPreferences => self.reading_preferences(cx),
         };
         let content = v_flex()
