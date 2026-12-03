@@ -405,14 +405,14 @@ private fun ColumnScope.ReaderPage(model: ReaderModel, ready: Boolean, books: Li
                 HorizontalDivider(color = colors.outlineVariant)
             }
             model.failedLookupServer?.let { server ->
-                val local = books.firstOrNull { it.isNull("server") }
+                val local = books.firstOrNull { it.server == null }
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("在线词典连接失败", style = MaterialTheme.typography.headlineSmall)
                     Text("无法访问 $server。查询词已保留。", color = colors.onSurfaceVariant)
                     Button({ model.search() }, enabled = ready && model.query.isNotBlank()) { Text("重试") }
                     if (local != null) {
-                        OutlinedButton({ model.choose(local.getString("id")) }, enabled = ready) { Text("换用本地词典") }
+                        OutlinedButton({ model.choose(local.id) }, enabled = ready) { Text("换用本地词典") }
                     }
                     TextButton({ model.openSource("Connect", returnPage = "Search") }, enabled = ready) { Text("连接设置") }
                 }
