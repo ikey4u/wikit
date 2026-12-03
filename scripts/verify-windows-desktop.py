@@ -38,7 +38,18 @@ def capture_pages(user, handle, box, entry, output):
     if user.GetForegroundWindow() != handle:
         return
 
-    previous = entry.tobytes()
+    # Move focus from the embedded reader to the native sidebar before sending shortcuts.
+    dpi = user.GetDpiForWindow(handle) or 96
+    user.SetCursorPos(box[0] + round(60 * dpi / 96), box[3] - round(34 * dpi / 96))
+    user.mouse_event(0x0002, 0, 0, 0, 0)  # Left down
+    user.mouse_event(0x0004, 0, 0, 0, 0)  # Left up
+    time.sleep(0.75)
+    settings = ImageGrab.grab(bbox=box).convert('RGB')
+    previous = settings.tobytes()
+    if previous == entry.tobytes() or contains_artwork(settings):
+        return
+    settings.save(output / 'settings.png')
+
     for key, name in [('2', 'favorites-empty'), ('3', 'history'), ('5', 'library')]:
         user.keybd_event(0x11, 0, 0, 0)  # Ctrl
         user.keybd_event(ord(key), 0, 0, 0)

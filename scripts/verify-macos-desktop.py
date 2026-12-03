@@ -20,6 +20,19 @@ guard CGDisplayIsActive(CGMainDisplayID()) != 0 else { exit(3) }
 let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
 guard session["CGSSessionScreenIsLocked"] as? Bool != true else { exit(3) }
 let pid = Int32(CommandLine.arguments[1])!
+if CommandLine.arguments.count == 4 {
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+          let x = Double(CommandLine.arguments[2]),
+          let y = Double(CommandLine.arguments[3]) else { exit(4) }
+    let position = CGPoint(x: x, y: y)
+    for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+        guard let event = CGEvent(mouseEventSource: nil, mouseType: type,
+                                  mouseCursorPosition: position, mouseButton: .left)
+        else { exit(4) }
+        event.post(tap: .cghidEventTap)
+    }
+    exit(0)
+}
 if CommandLine.arguments.count == 3 {
     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
           let code = UInt16(CommandLine.arguments[2]) else { exit(4) }
@@ -52,7 +65,25 @@ for window in windows {
 
 def capture_pages(locator, pid, window, entry, output):
     output.mkdir(parents=True, exist_ok=True)
-    previous = entry.convert("RGB").tobytes()
+    query = subprocess.run([locator, str(pid)], text=True, capture_output=True, timeout=5)
+    number, _, region = query.stdout.strip().partition(" ")
+    if query.returncode or number != window or region == "-":
+        return
+    x, y, _, height = map(int, region.split(","))
+    focus = subprocess.run([locator, str(pid), str(x + 60), str(y + height - 34)], timeout=5)
+    if focus.returncode:
+        return
+    time.sleep(0.75)
+    path = output / "settings.png"
+    subprocess.run(["screencapture", "-o", "-x", "-R", region, path], timeout=15)
+    if not path.is_file():
+        return
+    with Image.open(path) as screenshot:
+        previous = screenshot.convert("RGB").tobytes()
+        if previous == entry.convert("RGB").tobytes() or contains_artwork(screenshot):
+            path.unlink()
+            return
+
     for key, name in [(19, "favorites-empty"), (20, "history"), (23, "library")]:
         event = subprocess.run([locator, str(pid), str(key)], timeout=5)
         if event.returncode:
