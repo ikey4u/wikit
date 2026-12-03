@@ -11,6 +11,7 @@ import zipfile
 
 from PIL import ImageGrab
 
+from desktop_lookup_artwork import contains_artwork
 
 def visible_window(user, process_id):
     windows = []
@@ -29,15 +30,6 @@ def visible_window(user, process_id):
 
     user.EnumWindows(visit, 0)
     return windows[0] if windows else None
-
-
-def contains_artwork(image):
-    colors = image.getcolors(image.width * image.height)
-    for target, minimum in [((82, 96, 212), 1000), ((78, 205, 196), 400)]:
-        count = sum(n for n, rgb in colors if all(abs(a - b) < 8 for a, b in zip(rgb, target)))
-        if count < minimum:
-            return False
-    return True
 
 
 def verify(archive_dir, screenshot):

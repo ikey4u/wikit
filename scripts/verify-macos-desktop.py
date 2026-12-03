@@ -3,15 +3,18 @@
 import argparse
 import json
 from pathlib import Path
-import struct
 import subprocess
 import tempfile
 import time
 
+from PIL import Image
 
-WINDOW_QUERY = """
+from desktop_lookup_artwork import contains_artwork
+
+
+WINDOW_QUERY = r"""
+import AppKit
 import CoreGraphics
-import Foundation
 
 guard CGDisplayIsActive(CGMainDisplayID()) != 0 else { exit(3) }
 let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
@@ -22,8 +25,13 @@ let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopEl
 for window in windows {
     if window[kCGWindowOwnerPID as String] as? Int32 == pid,
        window[kCGWindowLayer as String] as? Int == 0,
-       let number = window[kCGWindowNumber as String] as? UInt32 {
-        print(number)
+       let number = window[kCGWindowNumber as String] as? UInt32,
+       let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+       let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) {
+        let isFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+        let region = [rect.minX, rect.minY, rect.width, rect.height]
+            .map { String(Int($0)) }.joined(separator: ",")
+        print("\(number) \(isFront ? region : "-")")
         break
     }
 }
@@ -52,22 +60,26 @@ def capture(archive: Path, screenshot: Path) -> None:
                     if query.returncode == 3:
                         raise RuntimeError("macOS window capture requires an active, unlocked display")
                     query.check_returncode()
-                    window = query.stdout.strip()
+                    window, _, region = query.stdout.strip().partition(" ")
                     snapshot = state / "client.json"
                     history = json.loads(snapshot.read_text()).get("history", []) if snapshot.is_file() else []
                     if window.isascii() and window.isdecimal() and any(item["word"] == "hello" for item in history):
-                        break
+                        for kind, target in [("-l", window), ("-R", region)]:
+                            if not target or target == "-":
+                                continue
+                            capture_path = root / "capture.png"
+                            capture_path.unlink(missing_ok=True)
+                            subprocess.run(["screencapture", "-o", "-x", kind, target, capture_path], timeout=15)
+                            if capture_path.is_file():
+                                with Image.open(capture_path) as capture:
+                                    if contains_artwork(capture):
+                                        screenshot.write_bytes(capture_path.read_bytes())
+                                        return
+                                # Keep the last actual window capture for diagnosis.
+                                if kind == "-l":
+                                    screenshot.with_name(f"{screenshot.stem}-shell.png").write_bytes(capture_path.read_bytes())
                     time.sleep(1)
-                else:
-                    raise RuntimeError("Wikit did not open a window with the lookup fixture")
-                time.sleep(2)
-                capture_path = root / "capture.png"
-                subprocess.run(["screencapture", "-o", "-x", "-l", window, capture_path], check=True, timeout=15)
-                png = capture_path.read_bytes()
-                header = png[:24]
-                if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or min(struct.unpack(">II", header[16:24])) < 320:
-                    raise RuntimeError("macOS window capture did not produce a full-size PNG")
-                screenshot.write_bytes(png)
+                raise RuntimeError("Dictionary artwork did not appear in the macOS window capture")
             finally:
                 if app.poll() is None:
                     app.terminate()

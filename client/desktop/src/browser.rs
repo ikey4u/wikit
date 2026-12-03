@@ -83,9 +83,9 @@ impl Browser {
             }
             None => own,
         };
-        // A Win32 child HWND can become visible while its Chromium widget is
-        // still hidden. Initialize its compositor before reparenting the view.
-        let options = if cfg!(target_os = "windows") {
+        // Initialize the native Chromium widget before moving it to the host
+        // on Win32 and AppKit. Its temporary window is hidden on attachment.
+        let options = if cfg!(any(target_os = "windows", target_os = "macos")) {
             r#"{"show":true}"#
         } else {
             r#"{"show":false}"#
