@@ -447,7 +447,9 @@ impl Wikit {
     }
 
     fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.page == page {
+        if self.page == page
+            && (page != Page::Notes || matches!(self.note_page, reading::NotePage::Directory))
+        {
             return;
         }
         self.page = page;
