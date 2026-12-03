@@ -10,7 +10,7 @@ import time
 from PIL import Image
 
 from desktop_lookup_artwork import contains_artwork
-from desktop_review_pages import capture_routes, seed_notes
+from desktop_review_pages import capture_reading_routes, capture_routes, seed_notes
 
 
 WINDOW_QUERY = r"""
@@ -21,6 +21,11 @@ guard CGDisplayIsActive(CGMainDisplayID()) != 0 else { exit(3) }
 let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
 guard session["CGSSessionScreenIsLocked"] as? Bool != true else { exit(3) }
 let pid = Int32(CommandLine.arguments[1])!
+if CommandLine.arguments.count == 3 && CommandLine.arguments[2] == "activate" {
+    guard let application = NSRunningApplication(processIdentifier: pid),
+          application.activate(options: []) else { exit(4) }
+    exit(0)
+}
 if CommandLine.arguments.count == 4 {
     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
           let x = Double(CommandLine.arguments[2]),
@@ -30,7 +35,23 @@ if CommandLine.arguments.count == 4 {
         guard let event = CGEvent(mouseEventSource: nil, mouseType: type,
                                   mouseCursorPosition: position, mouseButton: .left)
         else { exit(4) }
-        event.post(tap: .cghidEventTap)
+        event.postToPid(pid)
+    }
+    exit(0)
+}
+if CommandLine.arguments.count == 3 {
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { exit(4) }
+    let key = CommandLine.arguments[2]
+    let shortcuts: [String: (UInt16, CGEventFlags)] = [
+        "select-all": (0, .maskCommand), "paste": (9, .maskCommand),
+        "return": (36, []), "escape": (53, []),
+    ]
+    guard let (code, flags) = shortcuts[key] else { exit(4) }
+    for down in [true, false] {
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
+        else { exit(4) }
+        event.flags = flags
+        event.postToPid(pid)
     }
     exit(0)
 }
@@ -52,7 +73,7 @@ for window in windows {
 """
 
 
-def capture_pages(locator, pid, window, entry, output):
+def capture_pages(locator, pid, window, entry, output, work, fixture):
     def active_region():
         query = subprocess.run([locator, str(pid)], text=True, capture_output=True, timeout=5)
         number, _, region = query.stdout.strip().partition(" ")
@@ -60,7 +81,14 @@ def capture_pages(locator, pid, window, entry, output):
 
     region = active_region()
     if region is None:
-        return
+        subprocess.run([locator, str(pid), "activate"], timeout=5)
+        for _ in range(10):
+            time.sleep(0.3)
+            region = active_region()
+            if region is not None:
+                break
+    if region is None:
+        raise RuntimeError("The Wikit window did not become active for navigation screenshots")
     left, top, width, height = map(int, region.split(","))
 
     def click(x, y):
@@ -81,8 +109,24 @@ def capture_pages(locator, pid, window, entry, output):
         with Image.open(path) as image:
             return image.convert("RGB")
 
+    def key(name):
+        if active_region() != region:
+            return False
+        event = subprocess.run([locator, str(pid), name], timeout=5)
+        return event.returncode == 0
+
+    def write(value):
+        subprocess.run(["pbcopy"], input=value, text=True, check=True, timeout=5)
+        return key("paste")
+
     try:
-        capture_routes(output, entry, (width, height), 40, click, screenshot)
+        captured = capture_routes(output, entry, (width, height), 40, click, screenshot)
+        if captured:
+            captured.update(capture_reading_routes(output, (width, height), 40, click, screenshot,
+                                                  write, key, work, fixture))
+        print("Captured desktop navigation:", ", ".join(sorted(captured)))
+        if "settings" not in captured and "library" not in captured:
+            raise RuntimeError("The Wikit fixture did not navigate to the dictionary library or settings")
     finally:
         path.unlink(missing_ok=True)
 
@@ -126,7 +170,7 @@ def capture(archive: Path, screenshot: Path, review: Path | None = None) -> None
                                     if contains_artwork(capture):
                                         screenshot.write_bytes(capture_path.read_bytes())
                                         if review is not None:
-                                            capture_pages(locator, app.pid, window, capture, review)
+                                            capture_pages(locator, app.pid, window, capture, review, root, fixture)
                                         return
                                 # Keep the last actual window capture for diagnosis.
                                 if kind == "-l":

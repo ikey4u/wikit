@@ -65,3 +65,92 @@ def capture_routes(output, entry, logical_size, top_inset, click, screenshot):
                 captured.add(name)
                 break
     return captured
+
+
+def capture_reading_routes(output, logical_size, top_inset, click, screenshot, write, key, work, fixture):
+    """Exercise normal reading and file forms with an isolated dictionary."""
+    import functools
+    import http.server
+    import shutil
+    import threading
+
+    width, height = logical_size
+    margin = top_inset - 40
+    settings = (60, height - 34)
+    library = (60, 320 + margin)
+    add = (width - 69, 91 + margin)
+    download = (width - 66, 241 + margin)
+    search = (60, 160 + margin)
+    query = (350, 79 + margin)
+    preview = (60, height - 74)
+    captures = set()
+
+    def tap(point):
+        if not click(*point):
+            return False
+        time.sleep(0.45)
+        return True
+
+    def snap(name, delay=0.7):
+        time.sleep(delay)
+        frame = screenshot()
+        if frame is not None:
+            frame.save(output / f"{name}.png")
+            captures.add(name)
+
+    def submit(point, text):
+        if not tap(point) or not key("select-all") or not write(str(text)) or not key("return"):
+            return False
+        return True
+
+    # Press Escape from the dictionary input to reach its normal home state.
+    if tap(search) and tap(query) and key("escape"):
+        snap("home")
+    if tap(search) and submit(query, "hell"):
+        snap("results")
+    if tap(search) and submit(query, "zzqx"):
+        snap("no-results")
+    if tap(search) and submit(query, "hello"):
+        time.sleep(1)
+        if tap((width - 32, 79 + margin)) and tap((60, 200 + margin)):
+            snap("favorites")
+        if tap((408, 174 + margin)):
+            time.sleep(1)
+            if tap((width - 265, 88 + margin)):
+                snap("picker")
+    # Navigate to a fresh preview before trying the missing path, so any
+    # initial error won't be obscured by an already loaded website surface.
+    preview_file = work / "review.html"
+    preview_file.write_text(
+        '<!doctype html><meta charset="utf-8"><title>Preview fixture</title>'
+        '<main><h1>ginkgo</h1><p>银杏。叶片呈扇形的落叶乔木。</p></main>',
+        encoding="utf-8",
+    )
+    address = (488, 158 + margin)
+    if tap(preview) and submit(address, work / "missing.html"):
+        snap("preview-error")
+    if tap(settings) and tap(preview) and submit(address, preview_file):
+        snap("preview", 1.4)
+
+    class Downloads(http.server.SimpleHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/Review.wikit":
+                time.sleep(2)
+            super().do_GET()
+
+    shutil.copyfile(fixture, work / "Review.wikit")
+    handler = functools.partial(Downloads, directory=work)
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}"
+        try:
+            if all(tap(point) for point in (library, add, download)) and submit(address, url + "/missing.wikit"):
+                snap("import-error")
+            if all(tap(point) for point in (library, add, download)) and submit(address, url + "/Review.wikit"):
+                snap("import-progress", 0.3)
+                snap("import-success", 2.5)
+        finally:
+            server.shutdown()
+    if tap(settings) and tap((width - 66, 174 + margin)) and tap((302, 238 + margin)):
+        snap("night", 1.4)
+    return captures

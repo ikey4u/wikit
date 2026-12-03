@@ -12,7 +12,7 @@ import zipfile
 from PIL import ImageGrab
 
 from desktop_lookup_artwork import contains_artwork
-from desktop_review_pages import capture_routes, seed_notes
+from desktop_review_pages import capture_reading_routes, capture_routes, seed_notes
 
 def visible_window(user, process_id):
     windows = []
@@ -33,7 +33,7 @@ def visible_window(user, process_id):
     return windows[0] if windows else None
 
 
-def capture_pages(user, handle, box, entry, output):
+def capture_pages(user, handle, box, entry, output, work, fixture):
     user.SetForegroundWindow(handle)
     dpi = user.GetDpiForWindow(handle) or 96
     scale = dpi / 96
@@ -53,8 +53,41 @@ def capture_pages(user, handle, box, entry, output):
             return None
         return ImageGrab.grab(bbox=box).convert("RGB")
 
+    def press(virtual_key, modifiers=()):
+        for modifier in modifiers:
+            user.keybd_event(modifier, 0, 0, 0)
+        user.keybd_event(virtual_key, 0, 0, 0)
+        user.keybd_event(virtual_key, 0, 2, 0)
+        for modifier in reversed(modifiers):
+            user.keybd_event(modifier, 0, 2, 0)
+
+    def key(name):
+        if user.GetAncestor(user.GetForegroundWindow(), 2) != handle:
+            return False
+        if name == "select-all":
+            press(ord("A"), (0x11,))  # Ctrl
+        else:
+            press({"return": 0x0d, "escape": 0x1b}[name])
+        return True
+
+    def write(value):
+        if user.GetAncestor(user.GetForegroundWindow(), 2) != handle:
+            return False
+        for character in value:
+            code = user.VkKeyScanW(character)
+            if code == -1:
+                return False
+            modifiers = tuple(virtual_key for mask, virtual_key in ((1, 0x10), (2, 0x11), (4, 0x12))
+                              if (code >> 8) & mask)
+            press(code & 0xff, modifiers)
+        return True
+
     width, height = (round(dimension / scale) for dimension in entry.size)
-    return capture_routes(output, entry, (width, height), 36, click, screenshot)
+    captured = capture_routes(output, entry, (width, height), 36, click, screenshot)
+    if captured:
+        captured.update(capture_reading_routes(output, (width, height), 36, click, screenshot,
+                                               write, key, work, fixture))
+    return captured
 
 
 def verify(archive_dir, screenshot, review=None):
@@ -64,6 +97,9 @@ def verify(archive_dir, screenshot, review=None):
     user = ctypes.windll.user32
     user.WindowFromPoint.argtypes = (wintypes.POINT,)
     user.WindowFromPoint.restype = wintypes.HWND
+    user.GetForegroundWindow.restype = wintypes.HWND
+    user.VkKeyScanW.argtypes = (wintypes.WCHAR,)
+    user.VkKeyScanW.restype = ctypes.c_short
     user.GetAncestor.argtypes = (wintypes.HWND, wintypes.UINT)
     user.GetAncestor.restype = wintypes.HWND
     user.SetProcessDPIAware()
@@ -99,7 +135,7 @@ def verify(archive_dir, screenshot, review=None):
                 if contains_artwork(image):
                     image.save(screenshot)
                     if review is not None:
-                        captures = capture_pages(user, handle, box, image, review)
+                        captures = capture_pages(user, handle, box, image, review, work, fixture)
                         print("Captured desktop navigation:", ", ".join(sorted(captures)))
                         navigated = "settings" in captures or "library" in captures
                     visible = True
