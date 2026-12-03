@@ -12,6 +12,7 @@ import zipfile
 from PIL import ImageGrab
 
 from desktop_lookup_artwork import contains_artwork
+from desktop_review_pages import capture_routes, seed_notes
 
 def visible_window(user, process_id):
     windows = []
@@ -33,37 +34,27 @@ def visible_window(user, process_id):
 
 
 def capture_pages(user, handle, box, entry, output):
-    output.mkdir(parents=True, exist_ok=True)
     user.SetForegroundWindow(handle)
-    if user.GetForegroundWindow() != handle:
-        return
-
-    # Move focus from the embedded reader to the native sidebar before sending shortcuts.
     dpi = user.GetDpiForWindow(handle) or 96
-    user.SetCursorPos(box[0] + round(60 * dpi / 96), box[3] - round(34 * dpi / 96))
-    user.mouse_event(0x0002, 0, 0, 0, 0)  # Left down
-    user.mouse_event(0x0004, 0, 0, 0, 0)  # Left up
-    time.sleep(0.75)
-    settings = ImageGrab.grab(bbox=box).convert('RGB')
-    previous = settings.tobytes()
-    if previous == entry.tobytes() or contains_artwork(settings):
-        return
-    settings.save(output / 'settings.png')
+    scale = dpi / 96
 
-    for key, name in [('2', 'favorites-empty'), ('3', 'history'), ('5', 'library')]:
-        user.keybd_event(0x11, 0, 0, 0)  # Ctrl
-        user.keybd_event(ord(key), 0, 0, 0)
-        user.keybd_event(ord(key), 0, 2, 0)
-        user.keybd_event(0x11, 0, 2, 0)
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline and user.GetForegroundWindow() == handle:
-            time.sleep(0.5)
-            image = ImageGrab.grab(bbox=box).convert('RGB')
-            pixels = image.tobytes()
-            if pixels != previous and not contains_artwork(image):
-                image.save(output / f'{name}.png')
-                previous = pixels
-                break
+    def click(x, y):
+        point = wintypes.POINT(box[0] + round(x * scale), box[1] + round(y * scale))
+        target = user.WindowFromPoint(point)
+        if not target or user.GetAncestor(target, 2) != handle:  # GA_ROOT
+            return False
+        user.SetCursorPos(point.x, point.y)
+        user.mouse_event(0x0002, 0, 0, 0, 0)  # Left down
+        user.mouse_event(0x0004, 0, 0, 0, 0)  # Left up
+        return True
+
+    def screenshot():
+        if not user.IsWindowVisible(handle):
+            return None
+        return ImageGrab.grab(bbox=box).convert("RGB")
+
+    width, height = (round(dimension / scale) for dimension in entry.size)
+    return capture_routes(output, entry, (width, height), 36, click, screenshot)
 
 
 def verify(archive_dir, screenshot, review=None):
@@ -71,6 +62,10 @@ def verify(archive_dir, screenshot, review=None):
     root = Path(__file__).resolve().parents[1]
     fixture = root / 'client/desktop/tests/fixtures/lookup/smoke.wikit'
     user = ctypes.windll.user32
+    user.WindowFromPoint.argtypes = (wintypes.POINT,)
+    user.WindowFromPoint.restype = wintypes.HWND
+    user.GetAncestor.argtypes = (wintypes.HWND, wintypes.UINT)
+    user.GetAncestor.restype = wintypes.HWND
     user.SetProcessDPIAware()
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -78,11 +73,15 @@ def verify(archive_dir, screenshot, review=None):
             package.extractall(work)
         state = work / 'state'
         state.mkdir()
-        (state / 'client.json').write_text(json.dumps({'sources': [], 'appearance': 'system'}))
+        if review is not None:
+            seed_notes(state)
+        else:
+            (state / 'client.json').write_text(json.dumps({'sources': [], 'appearance': 'system'}))
         binary = work / 'Wikit/wikit-desktop.exe'
         process = subprocess.Popen([binary, '--data-dir', state, '--dictionary', fixture, '--word', 'hello'])
         handle = None
         visible = False
+        navigated = None
         try:
             deadline = time.monotonic() + 45
             while process.poll() is None and time.monotonic() < deadline:
@@ -100,7 +99,9 @@ def verify(archive_dir, screenshot, review=None):
                 if contains_artwork(image):
                     image.save(screenshot)
                     if review is not None:
-                        capture_pages(user, handle, box, image, review)
+                        captures = capture_pages(user, handle, box, image, review)
+                        print("Captured desktop navigation:", ", ".join(sorted(captures)))
+                        navigated = "settings" in captures or "library" in captures
                     visible = True
                     break
             if not visible:
@@ -109,6 +110,8 @@ def verify(archive_dir, screenshot, review=None):
                 raise ctypes.WinError()
             if process.wait(timeout=30) != 0:
                 raise RuntimeError('Closing the dictionary window returned an error')
+            if navigated is False:
+                raise RuntimeError("The Wikit fixture did not navigate to the dictionary library or settings")
         finally:
             if process.poll() is None:
                 process.kill()

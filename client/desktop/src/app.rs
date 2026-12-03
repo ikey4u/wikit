@@ -14,8 +14,8 @@ use gpui_kit::*;
 use serde::de::DeserializeOwned;
 use std::{path::PathBuf, rc::Rc, time::Duration};
 use wikit_client::{
-    Bookmark, Client, Definition, DictionaryDetails, HtmlPage, ReadingPreferences, Request,
-    Snapshot,
+    Bookmark, Client, Definition, DictionaryDetails, HtmlPage, ImportPhase, ImportProgress,
+    ImportStatistics, ImportStatus, ReadingPreferences, Request, Snapshot,
 };
 
 actions!(
@@ -174,6 +174,9 @@ pub struct Wikit {
     import_retry_page: Page,
     import_paths: Vec<PathBuf>,
     imported_dictionary: Option<String>,
+    import_progress: Option<ImportProgress>,
+    import_statistics: Option<ImportStatistics>,
+    import_watch: Option<Task<()>>,
     busy: bool,
     message: String,
     error: String,
@@ -316,6 +319,9 @@ impl Wikit {
             import_retry_page: Page::ImportFile,
             import_paths: Vec::new(),
             imported_dictionary: None,
+            import_progress: None,
+            import_statistics: None,
+            import_watch: None,
             busy: false,
             message: String::new(),
             error: String::new(),
@@ -368,6 +374,7 @@ impl Wikit {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
+                this.import_watch = None;
                 match result {
                     Ok((response, snapshot)) => {
                         this.apply(snapshot, window, cx);
@@ -696,8 +703,11 @@ impl Wikit {
         let importing = self.page != Page::Connect;
         let request = if importing {
             self.imported_dictionary = None;
+            self.import_statistics = None;
+            self.import_progress = None;
             self.import_retry_page = self.page;
             self.navigate(Page::ImportProgress, cx);
+            self.watch_import(window, cx);
             if self.import_paths.len() > 1 && self.import_paths[0].to_string_lossy() == source {
                 Request::ImportFiles {
                     paths: self.import_paths.clone(),
@@ -714,6 +724,7 @@ impl Wikit {
             this.import_paths.clear();
             if importing {
                 this.imported_dictionary = result.imported_dictionary;
+                this.import_statistics = result.import_statistics;
                 if this.page == Page::ImportProgress {
                     this.navigate(Page::ImportSuccess, cx);
                 }
@@ -724,6 +735,32 @@ impl Wikit {
                 this.flash("已连接在线词典", window, cx);
             }
         });
+    }
+
+    fn watch_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.import_watch = Some(cx.spawn_in(window, async move |view, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let progress = client
+                    .request::<ImportStatus>(Request::ImportProgress)
+                    .ok()
+                    .and_then(|status| status.progress);
+                if view
+                    .update_in(cx, |view, _, cx| {
+                        if view.import_progress != progress {
+                            view.import_progress = progress;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
     }
 
     fn pick_file(&mut self, preview: bool, window: &mut Window, cx: &mut Context<Self>) {

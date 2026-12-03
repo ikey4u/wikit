@@ -211,10 +211,45 @@ impl Wikit {
         );
         match self.page {
             Page::ImportProgress => {
-                body = body.child(heading(
-                    "正在检查文件并建立索引",
-                    "导入完成后可立即查词。",
+                let phase = self
+                    .import_progress
+                    .map_or(ImportPhase::CheckingFiles, |p| p.phase);
+                let stage = match phase {
+                    ImportPhase::CheckingFiles => "正在检查文件",
+                    ImportPhase::ReadingIndex => "正在读取词典索引",
+                    ImportPhase::CheckingIndex => "正在校验词典索引",
+                    ImportPhase::Registering => "正在注册词典",
+                };
+                body = body.child(heading(stage, "导入完成后可立即查词。", p));
+                if let Some(progress) = self.import_progress {
+                    if let Some(total) = progress.total_words {
+                        body = body.child(div().child(format!(
+                            "已校验 {} / {} 个词头",
+                            progress.checked_words, total
+                        )));
+                        if total > 0 {
+                            use gpui_kit::component::progress::Progress;
+                            body = body.child(
+                                Progress::new("index-progress")
+                                    .value(100. * progress.checked_words as f32 / total as f32),
+                            );
+                        }
+                    }
+                }
+                let (file, index, register) = match phase {
+                    ImportPhase::CheckingFiles => ("进行中", "等待", "等待"),
+                    ImportPhase::ReadingIndex | ImportPhase::CheckingIndex => {
+                        ("完成", "进行中", "等待")
+                    }
+                    ImportPhase::Registering => ("完成", "完成", "进行中"),
+                };
+                body = body.child(import_summary(
                     p,
+                    [
+                        ("文件检查", file),
+                        ("读取与校验索引", index),
+                        ("注册词典", register),
+                    ],
                 ));
             }
             Page::ImportSuccess => {
@@ -230,6 +265,31 @@ impl Wikit {
                     "已加入本地词库。",
                     p,
                 ));
+                if let Some(stats) = &self.import_statistics {
+                    let words = format!("{} 个", stats.indexed_words);
+                    let size = format_import_size(stats.bytes);
+                    let resources = format!(
+                        "{} 个配套文件 · {} 个 MDD · {} 条归档音频 · {} 个外挂音频",
+                        stats.companion_files,
+                        stats.audio_archives,
+                        stats.archived_audio,
+                        stats.loose_audio,
+                    );
+                    let embedded = format!(
+                        "CSS {} · JS {}",
+                        format_import_size(stats.embedded_css_bytes as u64),
+                        format_import_size(stats.embedded_js_bytes as u64),
+                    );
+                    body = body.child(import_summary(
+                        p,
+                        [
+                            ("词头", words.as_str()),
+                            ("资源", resources.as_str()),
+                            ("内嵌资源", embedded.as_str()),
+                            ("总大小", size.as_str()),
+                        ],
+                    ));
+                }
                 if let Some(book) = book {
                     let lookup = book.id.clone();
                     let details = book.id.clone();
@@ -392,5 +452,26 @@ impl Wikit {
                     ),
             )
             .into_any_element()
+    }
+}
+
+fn import_summary<'a>(p: Palette, rows: impl IntoIterator<Item = (&'a str, &'a str)>) -> Div {
+    v_flex().children(rows.into_iter().map(|(label, value)| {
+        h_flex()
+            .justify_between()
+            .gap(px(12.))
+            .py(px(8.))
+            .border_t_1()
+            .border_color(p.line)
+            .child(div().text_color(p.muted).child(label.to_owned()))
+            .child(div().min_w_0().child(value.to_owned()))
+    }))
+}
+
+fn format_import_size(bytes: u64) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        1024..1048576 => format!("{:.1} KiB", bytes as f64 / 1024.),
+        _ => format!("{:.1} MiB", bytes as f64 / 1048576.),
     }
 }

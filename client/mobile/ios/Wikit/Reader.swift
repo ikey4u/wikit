@@ -35,6 +35,8 @@ final class Reader: ObservableObject {
   @Published var preview: Document?
   @Published private(set) var dictionaryDetails: DictionaryDetails?
   @Published private(set) var importedBook: Book?
+  @Published private(set) var importProgress: ImportProgress?
+  @Published private(set) var importStatistics: ImportStatistics?
   private var importRetryPage = Page.importFile
   @Published var notes = ""
   @Published var openedNote: UInt32?
@@ -109,12 +111,23 @@ final class Reader: ObservableObject {
 
   func importDictionary(_ action: String, _ fields: [String: Any]) async throws {
     importedBook = nil
+    importProgress = nil
+    importStatistics = nil
     importRetryPage = action == "importFiles" ? .importFile : .download
     page = .importProgress
+    let watch = Task {
+      while !Task.isCancelled {
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let status = try await call("importProgress", as: ImportStatus.self)
+        if !Task.isCancelled { importProgress = status.progress }
+      }
+    }
+    defer { watch.cancel() }
     do {
       let result = try await call(action, fields, as: Catalog.self)
       applyCatalog(result)
       importedBook = result.dictionaries.first { $0.id == result.importedDictionary }
+      importStatistics = result.importStatistics
       if page == .importProgress { page = .importSuccess }
     } catch {
       if page == .importProgress { page = .importError }

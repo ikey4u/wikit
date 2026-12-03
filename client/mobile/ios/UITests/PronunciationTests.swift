@@ -41,6 +41,8 @@ final class PronunciationTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["导入与索引进度"].waitForExistence(timeout: 5))
     saveScreenshot("\(device)-import-progress")
     XCTAssertTrue(app.buttons["查看词典"].waitForExistence(timeout: 45))
+    XCTAssertTrue(app.staticTexts["词头"].exists)
+    XCTAssertTrue(app.staticTexts["总大小"].exists)
     saveScreenshot("\(device)-import-success")
     app.buttons["查看词典"].tap()
     XCTAssertTrue(app.staticTexts["Voices.mdx"].waitForExistence(timeout: 20))

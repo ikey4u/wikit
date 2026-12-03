@@ -59,10 +59,7 @@ impl FSTIndex {
         IndexFormat::FST
     }
 
-    pub fn lookup<P>(&self, keyword: P) -> WikitResult<Vec<(String, u64)>>
-    where
-        P: AsRef<str>,
-    {
+    fn map(&self) -> WikitResult<&Map<Vec<u8>>> {
         if self.cache.get().is_none() {
             let mut file = File::open(&self.path)?;
             file.seek(SeekFrom::Start(self.offset))?;
@@ -71,7 +68,27 @@ impl FSTIndex {
             let map = Map::new(bytes)?;
             let _ = self.cache.set(map);
         }
-        let map = self.cache.get().expect("index initialized");
+        Ok(self.cache.get().expect("index initialized"))
+    }
+
+    pub(crate) fn inspect(&self, mut check: impl FnMut(u64) -> WikitResult<()>) -> WikitResult<()> {
+        let map = self.map()?;
+        let mut stream = map.stream();
+        while let Some((_, offset)) = stream.next() {
+            check(offset)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn count(&self) -> WikitResult<usize> {
+        Ok(self.map()?.len())
+    }
+
+    pub fn lookup<P>(&self, keyword: P) -> WikitResult<Vec<(String, u64)>>
+    where
+        P: AsRef<str>,
+    {
+        let map = self.map()?;
 
         let fuzzycnt = match keyword.as_ref().len() {
             0 | 1 | 2 => 0,

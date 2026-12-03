@@ -4,7 +4,7 @@ mod stardict;
 mod xdxf;
 
 use crate::{
-    error::{Context, WikitResult},
+    error::{Context, WikitError, WikitResult},
     mdict, util,
     wikit::LocalDictionary,
 };
@@ -191,6 +191,35 @@ impl Dictionary {
         }
         Ok(keys)
     }
+    /// Distinct lookup keys, with merged senses counted once per key.
+    pub fn indexed_words(&self) -> WikitResult<usize> {
+        match &self.content {
+            Content::Wikit(book) => book.indexed_words(),
+            Content::Indexed(entries) => Ok(entries.0.len()),
+        }
+    }
+
+    /// Inspect the prepared index without decoding the dictionary articles again.
+    pub fn check_index(&self, mut checked: impl FnMut(usize)) -> WikitResult<()> {
+        match &self.content {
+            Content::Wikit(book) => book.check_index(checked),
+            Content::Indexed(entries) => {
+                for (index, (key, senses)) in entries.0.iter().enumerate() {
+                    if key.is_empty() || senses.is_empty() {
+                        return Err(WikitError::new("Invalid dictionary index"));
+                    }
+                    checked(index + 1);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Indexed audio resources supplied by MDict archives, after resolving duplicate keys.
+    pub fn archived_audio_count(&self) -> usize {
+        self.audio.len()
+    }
+
     pub fn validate(&self) -> WikitResult<()> {
         if let Content::Wikit(book) = &self.content {
             book.lookup("")?;

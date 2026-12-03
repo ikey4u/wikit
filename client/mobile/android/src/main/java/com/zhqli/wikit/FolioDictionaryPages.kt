@@ -7,8 +7,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import android.text.format.Formatter
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
@@ -109,14 +111,45 @@ internal fun ImportFlow(model: ReaderModel, ready: Boolean) {
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         when (model.page) {
             "ImportProgress" -> {
-                Text("正在检查文件并建立索引", style = MaterialTheme.typography.titleLarge)
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+                val progress = model.importProgress
+                val phase = progress?.optString("phase") ?: "checkingFiles"
+                val title = when (phase) {
+                    "readingIndex" -> "正在读取词典索引"
+                    "checkingIndex" -> "正在校验词典索引"
+                    "registering" -> "正在注册词典"
+                    else -> "正在检查文件"
+                }
+                Text(title, style = MaterialTheme.typography.titleLarge)
+                val total = progress?.optInt("totalWords") ?: 0
+                if (progress != null && total > 0) {
+                    val count = progress.getInt("checkedWords")
+                    LinearProgressIndicator(progress = { count.toFloat() / total }, modifier = Modifier.fillMaxWidth())
+                    Text("已校验 $count / $total 个词头")
+                } else {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+                ImportRow("文件检查", if (phase == "checkingFiles") "进行中" else "完成")
+                ImportRow("读取与校验索引", when (phase) {
+                    "checkingFiles" -> "等待"
+                    "registering" -> "完成"
+                    else -> "进行中"
+                })
+                ImportRow("注册词典", if (phase == "registering") "进行中" else "等待")
             }
             "ImportSuccess" -> {
                 val book = model.importedBook
                 Text(book?.let { "${it.getString("name")} 已就绪" } ?: "词典已就绪",
                     style = MaterialTheme.typography.titleLarge)
                 Text("已加入本地词库。")
+                model.importStatistics?.let { stats ->
+                    val context = LocalContext.current
+                    val css = Formatter.formatFileSize(context, stats.getLong("embeddedCssBytes"))
+                    val js = Formatter.formatFileSize(context, stats.getLong("embeddedJsBytes"))
+                    ImportRow("词头", "${stats.getInt("indexedWords")} 个")
+                    ImportRow("资源", "${stats.getInt("companionFiles")} 个配套文件 · ${stats.getInt("audioArchives")} 个 MDD · ${stats.getInt("archivedAudio")} 条归档音频 · ${stats.getInt("looseAudio")} 个外挂音频")
+                    ImportRow("内嵌资源", "CSS $css · JS $js")
+                    ImportRow("总大小", Formatter.formatFileSize(context, stats.getLong("bytes")))
+                }
                 if (book != null) {
                     val id = book.getString("id")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -132,6 +165,15 @@ internal fun ImportFlow(model: ReaderModel, ready: Boolean) {
             }
         }
         TextButton({ model.page = "Library" }) { Text("返回词库") }
+    }
+}
+
+@Composable
+private fun ImportRow(label: String, value: String) {
+    HorizontalDivider()
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, Modifier.weight(1f), textAlign = TextAlign.End)
     }
 }
 

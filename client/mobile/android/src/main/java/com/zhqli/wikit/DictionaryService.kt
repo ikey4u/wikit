@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -39,6 +40,8 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
     var preview by mutableStateOf<JSONObject?>(null); private set
     var dictionaryDetails by mutableStateOf<JSONObject?>(null); private set
     var importedBook by mutableStateOf<JSONObject?>(null); private set
+    var importProgress by mutableStateOf<JSONObject?>(null); private set
+    var importStatistics by mutableStateOf<JSONObject?>(null); private set
     var importAddress by mutableStateOf("")
     var importNames by mutableStateOf<List<String>>(emptyList()); private set
     private var pendingImport = emptyList<Uri>()
@@ -179,18 +182,29 @@ class ReaderModel(app: Application, private val root: File) : AndroidViewModel(a
     fun openPreview(path: String) = perform { preview = call("preview", "path" to path) }
     private suspend fun finishImport(action: suspend () -> JSONObject) {
         importedBook = null
+        importProgress = null
+        importStatistics = null
         importRetryPage = if (page == "Download") "Download" else "ImportFile"
         page = "ImportProgress"
+        val watch = viewModelScope.launch {
+            while (true) {
+                delay(100)
+                importProgress = runCatching { call("importProgress").optJSONObject("progress") }.getOrNull()
+            }
+        }
         try {
             val result = action()
             applySnapshot(result)
             val id = result.optString("importedDictionary")
             importedBook = result.rows("dictionaries").firstOrNull { it.getString("id") == id }
+            importStatistics = result.optJSONObject("importStatistics")
             importAddress = ""
             if (page == "ImportProgress") page = "ImportSuccess"
         } catch (error: Exception) {
             if (page == "ImportProgress") page = "ImportError"
             throw error
+        } finally {
+            watch.cancel()
         }
     }
     fun retryImport() { message = ""; page = importRetryPage }

@@ -1,8 +1,8 @@
 //! Framework-independent client operations shared by desktop and mobile.
 mod service;
 pub use service::{
-    Bookmark, Dictionary, DictionaryDetails, ReadingPreferences, Request, WordNote, dispatch,
-    execute,
+    Bookmark, Dictionary, DictionaryDetails, ImportPhase, ImportProgress, ImportStatistics,
+    ReadingPreferences, Request, WordNote, dispatch, execute,
 };
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -26,6 +26,13 @@ pub struct Snapshot {
     pub data_directory: String,
     #[serde(default)]
     pub imported_dictionary: Option<String>,
+    #[serde(default)]
+    pub import_statistics: Option<ImportStatistics>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct ImportStatus {
+    pub progress: Option<ImportProgress>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

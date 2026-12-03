@@ -502,6 +502,30 @@ impl LocalDictionary {
         return Err(WikitError::new("No such word or similar words"));
     }
 
+    pub(crate) fn indexed_words(&self) -> WikitResult<usize> {
+        self.idx.count()
+    }
+
+    pub(crate) fn check_index(&self, mut checked: impl FnMut(usize)) -> WikitResult<()> {
+        let file_size = File::open(&self.path)?.metadata()?.len();
+        let end = self
+            .head
+            .dbase
+            .checked_add(self.head.dsz)
+            .filter(|end| *end <= file_size)
+            .ok_or_else(|| WikitError::new("Invalid Wikit data area"))?;
+        let mut count = 0;
+        self.idx.inspect(|offset| {
+            if offset < self.head.dbase || offset.checked_add(5).is_none_or(|next| next > end) {
+                return Err(WikitError::new("Wikit index points outside the word data"));
+            }
+            count += 1;
+            checked(count);
+            Ok(())
+        })?;
+        Ok(())
+    }
+
     pub(crate) fn visit_articles(&self, mut visit: impl FnMut(&str)) -> WikitResult<()> {
         let file = File::open(&self.path)?;
         let length = file.metadata()?.len();

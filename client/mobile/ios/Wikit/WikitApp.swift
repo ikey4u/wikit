@@ -638,10 +638,35 @@ struct ReaderView: View {
       }
       Divider()
       if page == .importProgress {
-        ProgressView("正在检查文件并建立索引")
+        let progress = reader.importProgress
+        let phase = progress?.phase ?? .checkingFiles
+        let title: String = switch phase {
+        case .checkingFiles: "正在检查文件"
+        case .readingIndex: "正在读取词典索引"
+        case .checkingIndex: "正在校验词典索引"
+        case .registering: "正在注册词典"
+        }
+        if let progress, let total = progress.totalWords, total > 0 {
+          ProgressView(value: Double(progress.checkedWords), total: Double(total)) {
+            Text(title)
+          } currentValueLabel: {
+            Text("已校验 \(progress.checkedWords) / \(total) 个词头")
+          }
+        } else {
+          ProgressView(title)
+        }
+        metadataRow("文件检查", phase == .checkingFiles ? "进行中" : "完成")
+        metadataRow("读取与校验索引", phase == .checkingFiles ? "等待" : phase == .registering ? "完成" : "进行中")
+        metadataRow("注册词典", phase == .registering ? "进行中" : "等待")
       } else if page == .importSuccess {
         Text(reader.importedBook.map { "\($0.name) 已就绪" } ?? "词典已就绪").font(.headline)
         Text("已完成文件检查和注册。").foregroundStyle(FolioColors.dim)
+        if let stats = reader.importStatistics {
+          metadataRow("词头", "\(stats.indexedWords) 个")
+          metadataRow("资源", "\(stats.companionFiles) 个配套文件 · \(stats.audioArchives) 个 MDD · \(stats.archivedAudio) 条归档音频 · \(stats.looseAudio) 个外挂音频")
+          metadataRow("内嵌资源", "CSS \(importSize(stats.embeddedCssBytes)) · JS \(importSize(stats.embeddedJsBytes))")
+          metadataRow("总大小", importSize(stats.bytes))
+        }
         HStack {
           if let book = reader.importedBook {
             Button("查看词典") { reader.showDictionary(book.id) }
@@ -656,6 +681,10 @@ struct ReaderView: View {
         Button("返回词库") { reader.page = .library }
       }
     }
+  }
+
+  private func importSize(_ bytes: Int64) -> String {
+    ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary)
   }
 
   private var settings: some View {

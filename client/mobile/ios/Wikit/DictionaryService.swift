@@ -35,6 +35,31 @@ struct ReadingPreferences: Codable, Equatable {
   var bilingualExamples = true
 }
 
+enum ImportPhase: String, Decodable {
+  case checkingFiles, readingIndex, checkingIndex, registering
+}
+
+struct ImportProgress: Decodable {
+  let phase: ImportPhase
+  let checkedWords: Int
+  let totalWords: Int?
+}
+
+struct ImportStatus: Decodable {
+  let progress: ImportProgress?
+}
+
+struct ImportStatistics: Decodable {
+  let indexedWords: Int
+  let bytes: Int64
+  let companionFiles: Int
+  let audioArchives: Int
+  let archivedAudio: Int
+  let looseAudio: Int
+  let embeddedCssBytes: Int64
+  let embeddedJsBytes: Int64
+}
+
 struct Catalog: Decodable {
   var dictionaries: [Book] = []
   var selected = ""
@@ -42,6 +67,7 @@ struct Catalog: Decodable {
   var history: [Bookmark] = []
   var sources: [String] = []
   var importedDictionary: String?
+  var importStatistics: ImportStatistics?
   var errors: [String] = []
   var notes = ""
   var wordNotes: [WordNote] = []

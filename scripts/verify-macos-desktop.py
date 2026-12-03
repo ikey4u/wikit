@@ -10,6 +10,7 @@ import time
 from PIL import Image
 
 from desktop_lookup_artwork import contains_artwork
+from desktop_review_pages import capture_routes, seed_notes
 
 
 WINDOW_QUERY = r"""
@@ -33,18 +34,6 @@ if CommandLine.arguments.count == 4 {
     }
     exit(0)
 }
-if CommandLine.arguments.count == 3 {
-    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-          let code = UInt16(CommandLine.arguments[2]) else { exit(4) }
-    let source = CGEventSource(stateID: .hidSystemState)
-    for down in [true, false] {
-        guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
-        else { exit(4) }
-        event.flags = .maskCommand
-        event.postToPid(pid)
-    }
-    exit(0)
-}
 let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                        kCGNullWindowID) as? [[String: Any]] ?? []
 for window in windows {
@@ -64,47 +53,38 @@ for window in windows {
 
 
 def capture_pages(locator, pid, window, entry, output):
-    output.mkdir(parents=True, exist_ok=True)
-    query = subprocess.run([locator, str(pid)], text=True, capture_output=True, timeout=5)
-    number, _, region = query.stdout.strip().partition(" ")
-    if query.returncode or number != window or region == "-":
-        return
-    x, y, _, height = map(int, region.split(","))
-    focus = subprocess.run([locator, str(pid), str(x + 60), str(y + height - 34)], timeout=5)
-    if focus.returncode:
-        return
-    time.sleep(0.75)
-    path = output / "settings.png"
-    subprocess.run(["screencapture", "-o", "-x", "-R", region, path], timeout=15)
-    if not path.is_file():
-        return
-    with Image.open(path) as screenshot:
-        previous = screenshot.convert("RGB").tobytes()
-        if previous == entry.convert("RGB").tobytes() or contains_artwork(screenshot):
-            path.unlink()
-            return
+    def active_region():
+        query = subprocess.run([locator, str(pid)], text=True, capture_output=True, timeout=5)
+        number, _, region = query.stdout.strip().partition(" ")
+        return region if not query.returncode and number == window and region != "-" else None
 
-    for key, name in [(19, "favorites-empty"), (20, "history"), (23, "library")]:
-        event = subprocess.run([locator, str(pid), str(key)], timeout=5)
-        if event.returncode:
-            return
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            time.sleep(0.5)
-            query = subprocess.run([locator, str(pid)], text=True, capture_output=True, timeout=5)
-            number, _, region = query.stdout.strip().partition(" ")
-            if query.returncode or number != window or region == "-":
-                return
-            path = output / f"{name}.png"
-            subprocess.run(["screencapture", "-o", "-x", "-R", region, path], timeout=15)
-            if not path.is_file():
-                continue
-            with Image.open(path) as screenshot:
-                pixels = screenshot.convert("RGB").tobytes()
-                if pixels != previous and not contains_artwork(screenshot):
-                    previous = pixels
-                    break
-            path.unlink()
+    region = active_region()
+    if region is None:
+        return
+    left, top, width, height = map(int, region.split(","))
+
+    def click(x, y):
+        if active_region() != region:
+            return False
+        event = subprocess.run([locator, str(pid), str(left + x), str(top + y)], timeout=5)
+        return event.returncode == 0
+
+    path = output / ".window.png"
+
+    def screenshot():
+        if active_region() != region:
+            return None
+        path.unlink(missing_ok=True)
+        subprocess.run(["screencapture", "-o", "-x", "-R", region, path], timeout=15)
+        if not path.is_file():
+            return None
+        with Image.open(path) as image:
+            return image.convert("RGB")
+
+    try:
+        capture_routes(output, entry, (width, height), 40, click, screenshot)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def capture(archive: Path, screenshot: Path, review: Path | None = None) -> None:
@@ -119,6 +99,8 @@ def capture(archive: Path, screenshot: Path, review: Path | None = None) -> None
         binary = root / "Wikit.app/Contents/MacOS/wikit-desktop"
         state = root / "state"
         state.mkdir()
+        if review is not None:
+            seed_notes(state)
         with subprocess.Popen([binary, "--data-dir", state, "--dictionary", fixture,
                                "--word", "hello"]) as app:
             try:

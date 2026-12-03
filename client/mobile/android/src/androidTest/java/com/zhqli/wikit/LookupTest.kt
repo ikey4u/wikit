@@ -152,6 +152,9 @@ class LookupTest {
             compose.waitUntil(30000) { !reader.busy }
             val book = reader.snapshot.rows("dictionaries").single { it.getString("name") == stem }
             compose.onNodeWithText("$stem 已就绪").assertExists()
+            compose.onNodeWithText("2 个").assertExists()
+            compose.onNodeWithText("总大小").assertExists()
+            assertEquals(1, reader.importStatistics?.getInt("companionFiles"))
             assertEquals(book.getString("id"), reader.importedBook?.getString("id"))
             compose.onNodeWithText("开始查词").performClick()
             compose.waitUntil(30000) { !reader.busy }

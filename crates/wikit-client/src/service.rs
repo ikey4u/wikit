@@ -3,6 +3,7 @@ mod imports;
 mod reading;
 
 pub use details::DictionaryDetails;
+pub use imports::{ImportPhase, ImportProgress, ImportStatistics};
 pub use reading::{ReadingPreferences, WordNote};
 
 use serde::{Deserialize, Serialize};
@@ -58,6 +59,7 @@ pub struct Dictionary {
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Request {
     Snapshot,
+    ImportProgress,
     AddSource {
         source: String,
     },
@@ -293,11 +295,10 @@ fn snapshot(state: &State, root: &Path) -> Value {
     snapshot_with_catalog(state, root, dictionaries, errors)
 }
 
-fn imported_snapshot(state: &State, root: &Path) -> Value {
+fn imported_snapshot(state: &State, root: &Path, imported: &imports::Registration) -> Value {
     let mut response = snapshot(state, root);
-    if let Some(source) = state.sources.last() {
-        response["importedDictionary"] = json!(dictionary_id(source, "local"));
-    }
+    response["importedDictionary"] = json!(dictionary_id(&imported.source, "local"));
+    response["importStatistics"] = json!(imported.statistics);
     response
 }
 
@@ -520,6 +521,11 @@ pub(super) fn execute_for_view(
     request: Request,
     embed_remote_audio: bool,
 ) -> Result<Value> {
+    if matches!(&request, Request::ImportProgress) {
+        return Ok(json!(crate::ImportStatus {
+            progress: imports::progress(root)
+        }));
+    }
     let _transaction = TRANSACTIONS
         .lock()
         .map_err(|_| "Settings transaction failed")?;
@@ -527,8 +533,10 @@ pub(super) fn execute_for_view(
     let mut state = read_state(root)?;
     let mut changed = true;
     let mut imported = None;
+    let mut import_operation = None;
     let exact = matches!(&request, Request::LookupHeadword { .. });
     let value = match request {
+        Request::ImportProgress => unreachable!("read before locking state"),
         Request::Snapshot => {
             changed = false;
             snapshot(&state, root)
@@ -623,12 +631,16 @@ pub(super) fn execute_for_view(
             json!({"ok":true})
         }
         Request::Import { source } => {
-            imported = Some(imports::source(root, &source, &mut state)?);
-            imported_snapshot(&state, root)
+            let operation = import_operation.insert(imports::Operation::start(root));
+            let registration =
+                imported.insert(imports::source(root, &source, &mut state, operation)?);
+            imported_snapshot(&state, root, registration)
         }
         Request::ImportFiles { paths } => {
-            imported = Some(imports::files(root, paths, false, &mut state)?);
-            imported_snapshot(&state, root)
+            let operation = import_operation.insert(imports::Operation::start(root));
+            let registration =
+                imported.insert(imports::files(root, paths, false, &mut state, operation)?);
+            imported_snapshot(&state, root, registration)
         }
         Request::Preview { path } => {
             changed = false;
@@ -647,8 +659,8 @@ pub(super) fn execute_for_view(
     if changed || !root.join("client.json").exists() {
         save(root, &state)?;
     }
-    if let Some(directory) = imported {
-        let _ = directory.keep();
+    if let Some(registration) = imported {
+        let _ = registration.stage.keep();
     }
     Ok(value)
 }
@@ -856,6 +868,66 @@ mod tests {
         assert!(fixtures.join("Voices.mdx").is_file());
     }
     #[test]
+    fn download_progress_remains_readable_before_registration() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            sync::mpsc,
+        };
+
+        let root = clean();
+        let other = clean();
+        let book = fixture(other.path(), "Progress");
+        let bytes = fs::read(book).unwrap();
+        let size = bytes.len();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (connected, in_flight) = mpsc::channel();
+        let (release, ready) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut request = [0; 4096];
+            assert!(stream.read(&mut request).unwrap() > 0);
+            connected.send(()).unwrap();
+            ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            stream.write_all(&bytes).unwrap();
+        });
+        let path = root.path().to_owned();
+        let import = std::thread::spawn(move || {
+            execute(
+                &path,
+                Request::Import {
+                    source: format!("http://{address}/Progress.wikit"),
+                },
+            )
+        });
+        in_flight.recv_timeout(Duration::from_secs(5)).unwrap();
+        let active = execute(root.path(), Request::ImportProgress).unwrap();
+        let isolated = execute(other.path(), Request::ImportProgress).unwrap();
+        release.send(()).unwrap();
+        server.join().unwrap();
+        let result = import.join().unwrap().unwrap();
+
+        assert_eq!(active["progress"]["phase"], "checkingFiles");
+        assert_eq!(active["progress"]["totalWords"], Value::Null);
+        assert_eq!(isolated["progress"], Value::Null);
+        assert_eq!(result["importStatistics"]["indexedWords"], 1);
+        assert_eq!(result["importStatistics"]["bytes"], size);
+        assert_eq!(
+            execute(root.path(), Request::ImportProgress).unwrap()["progress"],
+            Value::Null
+        );
+    }
+
+    #[test]
     fn selecting_a_candidate_returns_only_its_entry() {
         let root = clean();
         let data = "canopycat";
@@ -868,6 +940,8 @@ mod tests {
         );
         let id = response["importedDictionary"].as_str().unwrap();
         assert_eq!(response["dictionaries"][0]["id"], id);
+        assert_eq!(response["importStatistics"]["indexedWords"], 2);
+        assert_eq!(response["importStatistics"]["companionFiles"], 1);
         let found = call(
             home,
             json!({"action":"lookup", "dictionary":id, "word":"ca"}),
